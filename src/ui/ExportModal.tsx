@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Box,
   CheckCircle2,
+  Code2,
   Download,
   Film,
   FolderDown,
@@ -10,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AspectRatioId, LightingPresetId } from '../assets/types';
+import { generateAfterEffectsSetupScript } from '../studio/aeScriptExporter';
 import { saveExportToDisk } from '../studio/apiClient';
 import { bakeWorldToGlb } from '../studio/glbBaker';
 import { exportPngSequenceZip } from '../studio/pngExporter';
@@ -58,6 +60,8 @@ export function ExportModal({
   const [resolution, setResolution] = useState<'720p' | '1080p'>('1080p');
   const [holdout, setHoldout] = useState<boolean>(true);
   const [fullFormat, setFullFormat] = useState<'png-zip' | 'video'>('png-zip');
+  const [includeAeScript, setIncludeAeScript] = useState<boolean>(true);
+  const [includeAeCamera, setIncludeAeCamera] = useState<boolean>(true);
   const [saveToExportsFolder, setSaveToExportsFolder] = useState<boolean>(true);
 
   const [exporting, setExporting] = useState(false);
@@ -68,6 +72,37 @@ export function ExportModal({
   if (!open) return null;
 
   const safeBase = assetId.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+  const exportAeScriptOnly = async (): Promise<{ filename: string; path?: string }> => {
+    if (!engine) throw new Error('Motor 3D no inicializado');
+    const jsxCode = generateAfterEffectsSetupScript(engine, {
+      assetName: safeBase,
+      includeCamera: includeAeCamera,
+    });
+    const jsxBlob = new Blob([jsxCode], { type: 'text/javascript;charset=utf-8' });
+    const jsxFilename = `${safeBase}_AE_Setup.jsx`;
+    triggerBrowserDownload(jsxBlob, jsxFilename);
+    if (saveToExportsFolder) {
+      const saved = await saveExportToDisk(jsxFilename, jsxBlob);
+      return { filename: jsxFilename, path: saved.path };
+    }
+    return { filename: jsxFilename };
+  };
+
+  const handleDownloadAeScriptOnly = async () => {
+    setResultMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await exportAeScriptOnly();
+      setResultMsg(
+        res.path
+          ? `Script AE guardado: ${res.filename} y ${res.path}`
+          : `Script AE descargado: ${res.filename}`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Error al generar script .jsx');
+    }
+  };
 
   const handleRunExport = async () => {
     if (!engine) return;
@@ -124,13 +159,21 @@ export function ExportModal({
 
       triggerBrowserDownload(outBlob, filename);
 
+      let extraAeInfo = '';
+      if (tab === 'glb' && includeAeScript) {
+        const aeRes = await exportAeScriptOnly();
+        extraAeInfo = ` + ${aeRes.filename}`;
+      }
+
       if (saveToExportsFolder) {
         const saved = await saveExportToDisk(filename, outBlob);
         setResultMsg(
-          `Exportado ${filename} (${(saved.size / 1024).toFixed(1)} KB) y guardado en ${saved.path}`
+          `Exportado ${filename}${extraAeInfo} (${(saved.size / 1024).toFixed(1)} KB) y guardado en ${saved.path}`
         );
       } else {
-        setResultMsg(`Descargado ${filename} (${(outBlob.size / 1024).toFixed(1)} KB)`);
+        setResultMsg(
+          `Descargado ${filename}${extraAeInfo} (${(outBlob.size / 1024).toFixed(1)} KB)`
+        );
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error durante la exportación');
@@ -248,6 +291,49 @@ export function ExportModal({
                     onChange={(e) => setDurationSec(Math.max(0.5, Number(e.target.value)))}
                     className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm text-zinc-100"
                   />
+                </div>
+              </div>
+
+              {/* After Effects 2024+ JSX Lighting + Camera Setup */}
+              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5 space-y-2.5">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeAeScript}
+                    onChange={(e) => setIncludeAeScript(e.target.checked)}
+                    className="mt-0.5 accent-amber-500"
+                  />
+                  <div className="text-xs">
+                    <span className="font-medium text-zinc-100 block">
+                      Exportar también script After Effects 2024+ (<code>.jsx</code>)
+                    </span>
+                    <span className="text-zinc-400">
+                      Crea automáticamente las 3 luces exactas del estudio (Ambiente, Principal con
+                      sombras y Contraluz) listas para <strong>3D Avanzado</strong>.
+                    </span>
+                  </div>
+                </label>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+                  <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeAeCamera}
+                      onChange={(e) => setIncludeAeCamera(e.target.checked)}
+                      className="accent-sky-400"
+                    />
+                    Incluir también cámara 3D con el encuadre y FOV actual
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => void handleDownloadAeScriptOnly()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 px-2.5 py-1 text-[11px] font-medium cursor-pointer"
+                  >
+                    <Code2 className="w-3.5 h-3.5" />
+                    Solo descargar Script AE (.jsx)
+                  </button>
                 </div>
               </div>
             </>
