@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "estudio-3d-lowpoly": {
+      "command": "node",
+      "args": [
+        "c:/MEDIOS/3d estudio/mcp-server/index.mjs"
+      ],
+      "env": {
+        "ESTUDIO_VITE_PORT": "5173"
+      }
+    }
+  }
+}
