@@ -1,0 +1,31 @@
+{
+  "projects": [
+    {
+      "id": "prehistoria-demo",
+      "name": "Prehistoria Demo",
+      "description": "Proyecto inicial listo para probar flujo completo: Tigre Dientes de Sable (Smilodon) con IK analítica y escena de Bosque Nevando con separación worldGroup / fxGroup.",
+      "createdAt": "2026-12-12T00:00:00.000Z",
+      "updatedAt": "2026-12-12T00:00:00.000Z",
+      "assets": [
+        {
+          "id": "smilodon",
+          "type": "model",
+          "name": "Smilodon (Dientes de Sable)",
+          "notes": "Modelo low-poly con IK delantera/trasera, mandíbula articulada y animación de acecho."
+        },
+        {
+          "id": "smilodon-stalk",
+          "type": "animation",
+          "name": "Acecho Felino (Smilodon Stalk)",
+          "notes": "Respiración tensa, compresión trasera, gruñido, latigazo de cola e impulso opcional."
+        },
+        {
+          "id": "snowy-forest",
+          "type": "scene",
+          "name": "Bosque Nevando Low-Poly",
+          "notes": "Terreno, pinos facetados, rocas y Smilodon en worldGroup; nieve 3D en fxGroup."
+        }
+      ]
+    }
+  ]
+}

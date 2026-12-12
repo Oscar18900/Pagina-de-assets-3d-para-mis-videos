@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+mcp-server/node_modules/
+
+# Build outputs
+dist/
+*.local
+
+# Heavy exports (keep directory structure only)
+exports/*
+!exports/.gitkeep
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
