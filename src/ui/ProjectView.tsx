@@ -176,6 +176,11 @@ export function ProjectView({
             >
               <Link2 className="w-3.5 h-3.5 text-sky-400" />
               Vincular existente
+              {availableFromLibrary.length > 0 && (
+                <span className="ml-0.5 rounded-full bg-sky-500/20 border border-sky-500/40 px-1.5 py-0.2 text-[10px] font-semibold text-sky-300">
+                  {availableFromLibrary.length}
+                </span>
+              )}
             </button>
 
             <button

@@ -24,6 +24,18 @@
           "type": "scene",
           "name": "Bosque Nevando Low-Poly",
           "notes": "Terreno, pinos facetados, rocas y Smilodon en worldGroup; nieve 3D en fxGroup."
+        },
+        {
+          "id": "smilodon-clasico",
+          "type": "model",
+          "name": "Smilodon Clásico Low-Poly",
+          "notes": "Tigre dientes de sable low-poly original con colmillos curvos, mandíbula articulada y patas IK."
+        },
+        {
+          "id": "smilodon-acecho-clasico",
+          "type": "animation",
+          "name": "Acecho Clásico (IK)",
+          "notes": "Animación original de acecho a punto de atacar con carga trasera, gruñido, orejas atrás y patas IK."
         }
       ]
     }
