@@ -1,4 +1,4 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import type { StudioEngine } from './StudioEngine';
 
 export interface AeScriptOptions {
@@ -29,14 +29,14 @@ function escapeEs3String(str: string): string {
 
 /**
  * Generates an ES3-compliant After Effects 2024+ ExtendScript (.jsx) that recreates
- * the Studio's 3-point lighting rig (Ambient/Hemi + Parallel Key + Parallel Rim)
- * and active 3D Camera (position, Point of Interest, and FOV-matched Zoom).
+ * the Studio's 3-point lighting rig (Ambient/Hemi + Parallel Key + Parallel Rim),
+ * active 3D Camera, and Sky/Background solid calibrated for Advanced 3D.
  */
 export function generateAfterEffectsSetupScript(
   engine: StudioEngine,
   options: AeScriptOptions
 ): string {
-  const { assetName, scalePxPerMeter = 200, includeCamera = true } = options;
+  const { assetName, scalePxPerMeter = 100, includeCamera = true } = options;
 
   const { hemiLight, keyLight, rimLight } = engine.lightsRig;
   const preset = engine.getLightingPreset();
@@ -51,13 +51,27 @@ export function generateAfterEffectsSetupScript(
   const camTarget = roundVec3(engine.controls.target);
   const camFov = Number(engine.camera.fov.toFixed(2));
 
-  // Calibrate Three.js light intensities to AE 2024+ Advanced 3D percentage values
-  const hemiIntensity = Math.round(hemiLight.intensity * 45);
-  const keyIntensity = Math.round(keyLight.intensity * 65);
-  const rimIntensity = Math.round(rimLight.intensity * 60);
+  // Calibrated for AE 2024+ Advanced 3D (avoid overexposure / blown highlights)
+  const hemiIntensity = Math.round(hemiLight.intensity * 18);
+  const keyIntensity = Math.round(keyLight.intensity * 38);
+  const rimIntensity = Math.round(rimLight.intensity * 25);
+
+  const bgColor =
+    engine.scene.background instanceof THREE.Color
+      ? colorToAeRgb(engine.scene.background)
+      : null;
 
   const safeAssetName = escapeEs3String(assetName);
   const safePreset = escapeEs3String(preset);
+
+  const bgLines = bgColor
+    ? [
+        '    // 0. Fondo / Cielo del Estudio',
+        '    var bgSolid = comp.layers.addSolid([' + bgColor.join(', ') + '], "Estudio3D_Fondo_' + safePreset + '", comp.width, comp.height, comp.pixelAspect);',
+        '    bgSolid.moveToEnd();',
+        '',
+      ]
+    : [];
 
   return [
     '// ============================================================================',
@@ -67,7 +81,8 @@ export function generateAfterEffectsSetupScript(
     '// ============================================================================',
     '(function () {',
     '  var ASSET_NAME = "' + safeAssetName + '";',
-    '  var SCALE = ' + scalePxPerMeter + '; // Pixeles por metro (1 unidad Three.js = SCALE px en AE)',
+    '  var SCALE = ' + scalePxPerMeter + '; // 100 = escala nativa al importar .glb en AE 2024+',
+    '  var INTENSITY_MULT = 1.0; // Sube o baja este factor si quieres mas o menos luz global',
     '  var INCLUDE_CAMERA = ' + (includeCamera ? 'true' : 'false') + ';',
     '',
     '  if (!app.project || !app.project.activeItem || !(app.project.activeItem instanceof CompItem)) {',
@@ -94,18 +109,19 @@ export function generateAfterEffectsSetupScript(
     '',
     '  app.beginUndoGroup("Estudio 3D - Luces y Camara (" + ASSET_NAME + ")");',
     '  try {',
+    ...bgLines,
     '    // 1. Nulo de referencia en el piso del modelo (Y = 0)',
     '    var originNull = comp.layers.addNull();',
     '    originNull.name = "Estudio3D_Origen_" + ASSET_NAME;',
     '    originNull.threeDLayer = true;',
     '    originNull.property("ADBE Transform Group").property("ADBE Position").setValue([cx, cy, 0]);',
     '',
-    '    // 2. Luz Ambiente / Hemisferica',
+    '    // 2. Luz Ambiente / Hemisferica (suave para no lavar sombras ni rocas)',
     '    var ambientLight = comp.layers.addLight("Estudio3D_Luz_Ambiente", [cx, cy]);',
     '    ambientLight.lightType = LightType.AMBIENT;',
     '    var ambOpts = ambientLight.property("ADBE Light Options Group");',
     '    setProp(ambOpts, "ADBE Light Color", [' + hemiColor.join(', ') + ']);',
-    '    setProp(ambOpts, "ADBE Light Intensity", ' + hemiIntensity + ');',
+    '    setProp(ambOpts, "ADBE Light Intensity", Math.round(' + hemiIntensity + ' * INTENSITY_MULT));',
     '',
     '    // 3. Luz Principal Direccional (Key Light + Sombras)',
     '    var keyLight = comp.layers.addLight("Estudio3D_Luz_Principal", [cx, cy]);',
@@ -115,8 +131,10 @@ export function generateAfterEffectsSetupScript(
     '    setProp(keyTf, "ADBE Position", toAE(' + keyPos.join(', ') + '));',
     '    var keyOpts = keyLight.property("ADBE Light Options Group");',
     '    setProp(keyOpts, "ADBE Light Color", [' + keyColor.join(', ') + ']);',
-    '    setProp(keyOpts, "ADBE Light Intensity", ' + keyIntensity + ');',
+    '    setProp(keyOpts, "ADBE Light Intensity", Math.round(' + keyIntensity + ' * INTENSITY_MULT));',
     '    setProp(keyOpts, "ADBE Casts Shadows", 1);',
+    '    setProp(keyOpts, "ADBE Light Shadow Darkness", 85);',
+    '    setProp(keyOpts, "ADBE Light Shadow Diffusion", 8);',
     '',
     '    // 4. Luz de Contraluz / Recorte (Rim Light)',
     '    var rimLight = comp.layers.addLight("Estudio3D_Luz_Contraluz", [cx, cy]);',
@@ -126,7 +144,7 @@ export function generateAfterEffectsSetupScript(
     '    setProp(rimTf, "ADBE Position", toAE(' + rimPos.join(', ') + '));',
     '    var rimOpts = rimLight.property("ADBE Light Options Group");',
     '    setProp(rimOpts, "ADBE Light Color", [' + rimColor.join(', ') + ']);',
-    '    setProp(rimOpts, "ADBE Light Intensity", ' + rimIntensity + ');',
+    '    setProp(rimOpts, "ADBE Light Intensity", Math.round(' + rimIntensity + ' * INTENSITY_MULT));',
     '',
     '    // 5. Camara 3D del Estudio (con Zoom exacto al FOV)',
     '    if (INCLUDE_CAMERA) {',
@@ -141,10 +159,10 @@ export function generateAfterEffectsSetupScript(
     '    }',
     '',
     '    alert(',
-    '      "Listo! Se crearon las 3 luces" + (INCLUDE_CAMERA ? " y la camara" : "") + " del Estudio 3D.\\n\\n" +',
-    '      "Recomendacion en After Effects 2024+:\\n" +',
-    '      "1. En Ajustes de Composicion > Procesador 3D elige \\"3D Avanzado\\".\\n" +',
-    '      "2. Coloca tu archivo .glb en [" + cx + ", " + cy + ", 0] (puedes emparentarlo al nulo Estudio3D_Origen) con escala " + SCALE + "% si quieres igualar el encuadre exacto."',
+    '      "Listo! Se crearon fondo, 3 luces calibradas" + (INCLUDE_CAMERA ? " y camara" : "") + " del Estudio 3D.\\n\\n" +',
+    '      "Pasos clave en After Effects 2024+:\\n" +',
+    '      "1. Coloca tu .glb en [" + cx + ", " + cy + ", 0] con Escala " + SCALE + "% (nativa).\\n" +',
+    '      "2. Usa Procesador \\"3D Avanzado\\" y DESACTIVA \\"Borrador 3D\\" para ver las sombras y el sombreado real."',
     '    );',
     '  } finally {',
     '    app.endUndoGroup();',
