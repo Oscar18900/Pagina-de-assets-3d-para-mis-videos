@@ -5,6 +5,7 @@ mcp-server/node_modules/
 # Build outputs
 dist/
 *.local
+tsconfig.tsbuildinfo
 
 # Heavy exports (keep directory structure only)
 exports/*
