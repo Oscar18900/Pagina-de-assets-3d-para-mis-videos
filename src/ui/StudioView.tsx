@@ -33,6 +33,7 @@ import type {
   SkeletonKeyframeTrack,
 } from '../assets/types';
 import { LIGHTING_PRESETS } from '../studio/lightingPresets';
+import { saveExportToDisk } from '../studio/apiClient';
 import { bakeWorldToGlb } from '../studio/glbBaker';
 import { importExternalGlbFile } from '../studio/glbImporter';
 import { exportPngSequenceZip } from '../studio/pngExporter';
@@ -299,6 +300,32 @@ export function StudioView({ target, onBack }: StudioViewProps) {
       showToast(`Importado .glb: ${name}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error al importar .glb');
+    }
+  };
+
+  const handleCaptureScreenshot = async () => {
+    if (!engineRef.current) return;
+    try {
+      const blob = await engineRef.current.captureScreenshotPng(aspectRatio);
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const safeId = target.id.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const filename = `${safeId}_captura_${stamp}.png`;
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      void saveExportToDisk(filename, blob).catch(() => null);
+      showToast(`Captura descargada: ${filename}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al capturar pantalla');
     }
   };
 
@@ -590,35 +617,47 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               </div>
             </div>
 
-            {/* Quick Orbit / First-Person Switcher (Top-Right of Viewport) */}
+            {/* Quick Orbit / First-Person Switcher + Screenshot (Top-Right of Viewport) */}
             <div className="absolute top-3 right-3 flex flex-col items-end gap-2">
-              <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950/85 backdrop-blur p-0.5 shadow-lg">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => engineRef.current?.setCameraNavMode('orbit')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                    cameraNavMode === 'orbit'
-                      ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                  title="Navegación orbital alrededor del objetivo (Tecla F)"
+                  onClick={() => void handleCaptureScreenshot()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/85 hover:bg-zinc-900 hover:border-amber-500/50 backdrop-blur px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 shadow-lg transition cursor-pointer"
+                  title="Guardar captura PNG de lo que ves (sin gizmos y respetando encuadre/alpha)"
                 >
-                  <Compass className="w-3.5 h-3.5" />
-                  Órbita
+                  <Camera className="w-3.5 h-3.5 text-amber-400" />
+                  Captura
                 </button>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.setCameraNavMode('first-person')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
-                    cameraNavMode === 'first-person'
-                      ? 'bg-amber-500 text-zinc-950'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                  title="Navegación en Primera Persona estilo Sketchfab (Tecla F)"
-                >
-                  <Navigation className="w-3.5 h-3.5" />
-                  1ª Persona
-                </button>
+
+                <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950/85 backdrop-blur p-0.5 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.setCameraNavMode('orbit')}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                      cameraNavMode === 'orbit'
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    title="Navegación orbital alrededor del objetivo (Tecla F)"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    Órbita
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.setCameraNavMode('first-person')}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                      cameraNavMode === 'first-person'
+                        ? 'bg-amber-500 text-zinc-950'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    title="Navegación en Primera Persona estilo Sketchfab (Tecla F)"
+                  >
+                    <Navigation className="w-3.5 h-3.5" />
+                    1ª Persona
+                  </button>
+                </div>
               </div>
 
               {/* Toast Notification */}

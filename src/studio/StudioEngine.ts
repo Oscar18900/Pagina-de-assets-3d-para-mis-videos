@@ -8,6 +8,7 @@ import {
   getSceneById,
 } from '../assets/registry';
 import type {
+  AspectRatioId,
   CameraBookmark,
   DetailLevel,
   KeyframeEasing,
@@ -1446,8 +1447,74 @@ export class StudioEngine {
   }
 
   public renderSingleFrame(): void {
-    this.controls.update();
+    if (this.cameraNavMode === 'orbit') {
+      this.controls.update();
+    }
     this.renderer.render(this.scene, this.camera);
+  }
+
+  public async captureScreenshotPng(aspectRatio: AspectRatioId = 'free'): Promise<Blob> {
+    const prevHelperVisible = this.transformControls.getHelper().visible;
+    const prevSkeletonVisible = this.skeletonHelperGroup.visible;
+
+    try {
+      this.transformControls.getHelper().visible = false;
+      this.skeletonHelperGroup.visible = false;
+      this.renderSingleFrame();
+
+      const srcCanvas = this.renderer.domElement;
+      const srcW = srcCanvas.width;
+      const srcH = srcCanvas.height;
+
+      const targetRatio =
+        aspectRatio === '16:9'
+          ? 16 / 9
+          : aspectRatio === '9:16'
+          ? 9 / 16
+          : aspectRatio === '1:1'
+          ? 1
+          : null;
+
+      if (!targetRatio || srcW === 0 || srcH === 0) {
+        return await new Promise<Blob>((resolve, reject) => {
+          srcCanvas.toBlob(
+            (b) => (b ? resolve(b) : reject(new Error('No se pudo generar la captura PNG'))),
+            'image/png'
+          );
+        });
+      }
+
+      const srcAspect = srcW / srcH;
+      let cropW = srcW;
+      let cropH = srcH;
+      if (srcAspect > targetRatio) {
+        cropW = Math.max(1, Math.round(srcH * targetRatio));
+      } else {
+        cropH = Math.max(1, Math.round(srcW / targetRatio));
+      }
+      const cropX = Math.floor((srcW - cropW) / 2);
+      const cropY = Math.floor((srcH - cropH) / 2);
+
+      const offscreen = document.createElement('canvas');
+      offscreen.width = cropW;
+      offscreen.height = cropH;
+      const ctx = offscreen.getContext('2d');
+      if (!ctx) {
+        throw new Error('No se pudo crear el contexto 2D para la captura');
+      }
+      ctx.drawImage(srcCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+
+      return await new Promise<Blob>((resolve, reject) => {
+        offscreen.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('No se pudo generar la captura PNG'))),
+          'image/png'
+        );
+      });
+    } finally {
+      this.transformControls.getHelper().visible = prevHelperVisible;
+      this.skeletonHelperGroup.visible = prevSkeletonVisible;
+      this.renderSingleFrame();
+    }
   }
 
   private countTrianglesInGroup(group: THREE.Object3D): number {
