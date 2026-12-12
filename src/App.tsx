@@ -3,7 +3,7 @@ import { fetchProjects, saveProjects, saveSceneState } from './studio/apiClient'
 import type { AssetKind, Project, ProjectAssetLink } from './types/project';
 import { ProjectsHub } from './ui/ProjectsHub';
 import { ProjectView } from './ui/ProjectView';
-import { StudioPlaceholder } from './ui/StudioPlaceholder';
+import { StudioView } from './ui/StudioView';
 
 type RouteState =
   | { view: 'hub' }
@@ -156,7 +156,7 @@ export default function App() {
 
   if (route.view === 'studio') {
     return (
-      <StudioPlaceholder
+      <StudioView
         target={{ kind: route.kind, id: route.id, sceneStateId: route.sceneStateId }}
         onBack={() =>
           setRoute(route.projectId ? { view: 'project', projectId: route.projectId } : { view: 'hub' })

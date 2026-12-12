@@ -1,0 +1,798 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Bookmark,
+  Camera,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Film,
+  Grid,
+  Layers,
+  Move,
+  Pause,
+  Play,
+  Plus,
+  RotateCw,
+  Save,
+  Maximize2,
+  Sliders,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { getAnimationById, getAnimationsForModel, getModels } from '../assets/registry';
+import type {
+  AspectRatioId,
+  CameraBookmark,
+  DetailLevel,
+  LightingPresetId,
+  SceneObjectEntry,
+} from '../assets/types';
+import { LIGHTING_PRESETS } from '../studio/lightingPresets';
+import {
+  StudioEngine,
+  type StudioTelemetry,
+  type TransformMode,
+} from '../studio/StudioEngine';
+import { theatreManager } from '../studio/theatreManager';
+import type { AssetKind } from '../types/project';
+import { ViewportOverlays } from './ViewportOverlays';
+
+interface StudioViewProps {
+  target: {
+    kind: AssetKind;
+    id: string;
+    sceneStateId?: string;
+  };
+  onBack: () => void;
+}
+
+export function StudioView({ target, onBack }: StudioViewProps) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<StudioEngine | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [assetName, setAssetName] = useState(target.id);
+  const [detailLevel, setDetailLevel] = useState<DetailLevel>('low');
+  const [lighting, setLighting] = useState<LightingPresetId>('dark-studio');
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioId>('16:9');
+  const [showRuleOfThirds, setShowRuleOfThirds] = useState(false);
+
+  const [objects, setObjects] = useState<SceneObjectEntry[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [transformMode, setTransformMode] = useState<TransformMode>('translate');
+
+  const [playing, setPlaying] = useState(true);
+  const [normalizedTime, setNormalizedTime] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [durationSec, setDurationSec] = useState(3.2);
+
+  const [activeAnimId, setActiveAnimId] = useState<string | null>(null);
+  const [animValues, setAnimValues] = useState<Record<string, unknown>>({
+    lunge: false,
+    snarlIntensity: 1,
+  });
+
+  const [telemetry, setTelemetry] = useState<StudioTelemetry>({
+    triangles: 0,
+    drawCalls: 0,
+    cameraPos: [0, 0, 0],
+    cameraTarget: [0, 0, 0],
+    fov: 45,
+    hasFx: false,
+    hasFog: true,
+  });
+
+  const [bookmarks, setBookmarks] = useState<CameraBookmark[]>([]);
+  const [bookmarkName, setBookmarkName] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [showAddDrawer, setShowAddDrawer] = useState(false);
+  const [theatreVisible, setTheatreVisible] = useState(false);
+
+  const availableModels = useMemo(() => getModels(), []);
+  const modelAnimations = useMemo(() => {
+    if (target.kind === 'model') return getAnimationsForModel(target.id);
+    if (target.kind === 'animation') {
+      const anim = getAnimationById(target.id);
+      return anim ? getAnimationsForModel(anim.targetModelId) : [];
+    }
+    return getAnimationsForModel('smilodon');
+  }, [target]);
+
+  const activeAnimDef = useMemo(
+    () => (activeAnimId ? getAnimationById(activeAnimId) : getAnimationById('smilodon-stalk')),
+    [activeAnimId]
+  );
+
+  const showToast = (msg: string) => {
+    setStatusToast(msg);
+    setTimeout(() => {
+      setStatusToast((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  };
+
+  useEffect(() => {
+    const container = viewportRef.current;
+    if (!container) return;
+
+    const engine = new StudioEngine(container, {
+      onTelemetry: (t) => setTelemetry(t),
+      onTimeUpdate: (t) => setNormalizedTime(t),
+      onObjectsChanged: (list) => setObjects(list),
+      onSelectionChanged: (id) => setSelectedId(id),
+      onPlayStateChanged: (p) => setPlaying(p),
+      onLoaded: (info) => {
+        setAssetName(info.name);
+        setDurationSec(info.durationSec);
+        setActiveAnimId(info.animationId);
+        setDetailLevel(engine.getDetailLevel());
+        setLighting(engine.getLightingPreset());
+        setBookmarks(engine.getCameraBookmarks());
+      },
+    });
+    engineRef.current = engine;
+
+    void engine.loadTarget(target).then(() => {
+      void theatreManager.attachToAsset(
+        target.sceneStateId ?? target.id,
+        {
+          normalizedTime: 0,
+          speed: 1,
+          intensity: 1,
+          fov: engine.camera.fov,
+        },
+        (vals) => {
+          engine.setPlaybackSpeed(vals.speed);
+          setSpeed(vals.speed);
+          engine.setFov(vals.fov);
+          engine.setAnimationOptions({ snarlIntensity: vals.intensity });
+          if (theatreManager.isUiVisible()) {
+            engine.setPlaying(false);
+            engine.applyFrame(vals.normalizedTime);
+            setNormalizedTime(vals.normalizedTime);
+          }
+        }
+      );
+    });
+
+    return () => {
+      theatreManager.detach();
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [target]);
+
+  const handleSaveScene = async () => {
+    if (!engineRef.current) return;
+    const savedPath = await engineRef.current.saveCurrentScene();
+    showToast(`Escena guardada en ${savedPath}`);
+  };
+
+  const handleSaveTheatre = async () => {
+    const ok = await theatreManager.saveCurrentState();
+    if (ok) {
+      showToast(`Keyframes guardados en data/theatre/${target.sceneStateId ?? target.id}.json`);
+    }
+  };
+
+  const handleCopyCameraCode = async () => {
+    if (!engineRef.current) return;
+    const code = engineRef.current.getThreeJsCameraSnippet();
+    await navigator.clipboard.writeText(code);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleImportGlbPlaceholder = () => {
+    fileInputRef.current?.click();
+  };
+
+  const selectedObj = objects.find((o) => o.instanceId === selectedId) ?? null;
+
+  return (
+    <div className="h-screen w-screen overflow-hidden bg-zinc-950 text-zinc-100 flex flex-col select-none">
+      {/* Top Studio Bar */}
+      <header className="h-13 shrink-0 border-b border-zinc-800 bg-zinc-950 px-4 flex items-center justify-between gap-3 z-20">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Volver
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-sm font-semibold text-zinc-100 truncate">{assetName}</h1>
+            <p className="text-[11px] text-zinc-500 font-mono truncate">
+              {target.kind} · {target.id}
+            </p>
+          </div>
+        </div>
+
+        {/* Center Quality + Telemetry HUD */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5">
+            {(
+              [
+                { id: 'ultra-low', label: 'Ultra-Low' },
+                { id: 'low', label: 'Low' },
+                { id: 'medium', label: 'Medium' },
+              ] as const
+            ).map((lvl) => (
+              <button
+                key={lvl.id}
+                type="button"
+                onClick={() => {
+                  setDetailLevel(lvl.id);
+                  engineRef.current?.setDetailLevel(lvl.id);
+                }}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                  detailLevel === lvl.id
+                    ? 'bg-amber-500 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {lvl.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden lg:flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-[11px] font-mono text-zinc-300">
+            <span>
+              Tris: <strong className="text-amber-400">{telemetry.triangles.toLocaleString()}</strong>
+            </span>
+            <span className="text-zinc-700">|</span>
+            <span>
+              Draws: <strong className="text-sky-400">{telemetry.drawCalls}</strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Right Actions */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = theatreManager.toggleUi();
+              setTheatreVisible(next);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+              theatreVisible
+                ? 'border-purple-500/60 bg-purple-500/20 text-purple-200'
+                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+            }`}
+            title="Abrir / ocultar editor de keyframes Theatre.js"
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            Theatre.js
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSaveTheatre()}
+            className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
+            title="Guardar estado de Theatre.js en data/theatre/"
+          >
+            <Save className="w-3.5 h-3.5 text-purple-400" />
+            Guardar Keyframes
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSaveScene()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 px-3 py-1.5 text-xs font-medium cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            Guardar escena
+          </button>
+
+          <button
+            type="button"
+            onClick={() => showToast('Suite de exportación completa disponible en el Hito 4')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold px-3 py-1.5 text-xs cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Exportar
+          </button>
+        </div>
+      </header>
+
+      {/* Main Studio Workspace */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Left Panel: Scene Hierarchy & Transform Tools */}
+        <aside className="w-68 shrink-0 border-r border-zinc-800 bg-zinc-950/95 flex flex-col min-h-0 overflow-y-auto">
+          <div className="p-3 border-b border-zinc-800/80 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-amber-400" />
+                Escena (worldGroup)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAddDrawer((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 px-2 py-1 text-[11px] font-medium cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                Añadir objeto
+              </button>
+            </div>
+
+            {/* Transform Toolbar */}
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  { mode: 'translate', label: 'Mover (W)', icon: Move },
+                  { mode: 'rotate', label: 'Rotar (E)', icon: RotateCw },
+                  { mode: 'scale', label: 'Escalar (R)', icon: Maximize2 },
+                ] as const
+              ).map((tool) => {
+                const Icon = tool.icon;
+                return (
+                  <button
+                    key={tool.mode}
+                    type="button"
+                    onClick={() => {
+                      setTransformMode(tool.mode);
+                      engineRef.current?.setTransformMode(tool.mode);
+                    }}
+                    className={`flex flex-col items-center justify-center gap-0.5 rounded-md py-1.5 text-[10px] border cursor-pointer ${
+                      transformMode === tool.mode
+                        ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {tool.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Import external GLB */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".glb,.gltf"
+              className="hidden"
+              onChange={() => showToast('Importador .glb externo se activará en el Hito 4')}
+            />
+            <button
+              type="button"
+              onClick={handleImportGlbPlaceholder}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 py-1.5 text-xs text-zinc-300 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5 text-sky-400" />
+              Importar .glb externo
+            </button>
+          </div>
+
+          {/* Add Object Drawer */}
+          {showAddDrawer && (
+            <div className="p-3 border-b border-zinc-800 bg-zinc-900/70 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-amber-300">
+                  Insertar desde Biblioteca
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAddDrawer(false)}
+                  className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {availableModels.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      engineRef.current?.addModelObject(m.id);
+                      showToast(`Añadido: ${m.name}`);
+                    }}
+                    className="w-full text-left rounded-lg border border-zinc-800 bg-zinc-950/70 hover:border-amber-500/50 px-2.5 py-1.5 text-xs text-zinc-200 flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="truncate">{m.name}</span>
+                    <Plus className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Objects List */}
+          <div className="p-3 flex-1 space-y-1.5 overflow-y-auto">
+            {objects.map((obj) => {
+              const isSelected = obj.instanceId === selectedId;
+              return (
+                <button
+                  key={obj.instanceId}
+                  type="button"
+                  onClick={() => engineRef.current?.selectObject(obj.instanceId)}
+                  className={`w-full text-left rounded-lg px-2.5 py-2 text-xs flex items-center justify-between border transition cursor-pointer ${
+                    isSelected
+                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                      : 'border-transparent bg-zinc-900/60 text-zinc-300 hover:bg-zinc-900'
+                  }`}
+                >
+                  <span className="truncate">{obj.name}</span>
+                  <span className="text-[10px] font-mono text-zinc-500 ml-2">
+                    {obj.assetType ?? 'obj'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Selected Object Actions */}
+          {selectedObj && (
+            <div className="p-3 border-t border-zinc-800 bg-zinc-900/50 space-y-2">
+              <div className="text-[11px] font-medium text-zinc-300 truncate">
+                Seleccionado: <span className="text-amber-300">{selectedObj.name}</span>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.duplicateSelectedObject()}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 py-1.5 text-[11px] text-zinc-200 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  Duplicar
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedObj.removable === false}
+                  onClick={() => engineRef.current?.deleteSelectedObject()}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-md border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 disabled:opacity-40 py-1.5 text-[11px] text-red-300 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          )}
+        </aside>
+
+        {/* Center 3D Viewport */}
+        <main className="relative flex-1 min-w-0 min-h-0 flex flex-col">
+          <div
+            className={`relative flex-1 min-h-0 ${
+              lighting === 'transparent' ? 'checkerboard-bg' : 'bg-zinc-950'
+            }`}
+          >
+            <div ref={viewportRef} className="w-full h-full" />
+            <ViewportOverlays aspectRatio={aspectRatio} showRuleOfThirds={showRuleOfThirds} />
+
+            {/* Telemetry Overlay Pill */}
+            <div className="pointer-events-none absolute top-3 left-3 rounded-lg bg-zinc-950/75 border border-zinc-800/80 backdrop-blur px-2.5 py-1.5 text-[10px] font-mono text-zinc-300 space-y-0.5">
+              <div>
+                pos: [{telemetry.cameraPos.join(', ')}] · target: [{telemetry.cameraTarget.join(', ')}]
+              </div>
+              <div>
+                FOV: {telemetry.fov}° · FX: {telemetry.hasFx ? 'Activo' : 'No'} · Niebla:{' '}
+                {telemetry.hasFog ? 'Sí' : 'No'}
+              </div>
+            </div>
+
+            {/* Toast Notification */}
+            {statusToast && (
+              <div className="absolute top-3 right-3 rounded-lg bg-zinc-900 border border-amber-500/40 px-3 py-2 text-xs text-amber-200 shadow-lg">
+                {statusToast}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Timeline Transport Bar */}
+          <div className="h-12 shrink-0 border-t border-zinc-800 bg-zinc-950 px-4 flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => engineRef.current?.setPlaying(!playing)}
+              className="h-8 w-8 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 flex items-center justify-center cursor-pointer"
+              title="Reproducir / Pausar (Espacio)"
+            >
+              {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
+            </button>
+
+            <div className="flex-1 flex items-center gap-3">
+              <span className="text-[11px] font-mono text-zinc-400 w-12 text-right">
+                {Math.round(normalizedTime * 100)}%
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.002}
+                value={normalizedTime}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  engineRef.current?.setPlaying(false);
+                  engineRef.current?.applyFrame(val);
+                  setNormalizedTime(val);
+                }}
+                className="flex-1 accent-amber-500 cursor-pointer"
+              />
+              <span className="text-[11px] font-mono text-zinc-500 w-16">
+                {(normalizedTime * durationSec).toFixed(2)}s
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1">
+              {[0.25, 0.5, 1, 1.5, 2].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => {
+                    setSpeed(s);
+                    engineRef.current?.setPlaybackSpeed(s);
+                  }}
+                  className={`px-2 py-1 rounded text-[11px] font-mono cursor-pointer ${
+                    speed === s
+                      ? 'bg-zinc-800 text-amber-300 border border-amber-500/40'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  {s}x
+                </button>
+              ))}
+            </div>
+          </div>
+        </main>
+
+        {/* Right Panel: Camera, Lighting & Animation */}
+        <aside className="w-72 shrink-0 border-l border-zinc-800 bg-zinc-950/95 overflow-y-auto p-3.5 space-y-5">
+          {/* Lighting & Background */}
+          <section className="space-y-2.5">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+              Fondo e Iluminación
+            </h2>
+            <div className="grid grid-cols-2 gap-1.5">
+              {LIGHTING_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setLighting(p.id);
+                    engineRef.current?.setLightingPreset(p.id);
+                  }}
+                  className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-[11px] text-left cursor-pointer ${
+                    lighting === p.id
+                      ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                  }`}
+                >
+                  <span
+                    className={`h-3 w-3 rounded-sm shrink-0 border border-white/20 ${
+                      p.swatch === 'transparent' ? 'checkerboard-bg' : ''
+                    }`}
+                    style={p.swatch === 'transparent' ? undefined : { backgroundColor: p.swatch }}
+                  />
+                  <span className="truncate">{p.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* Camera & Framing */}
+          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+              <Camera className="w-3.5 h-3.5 text-sky-400" />
+              Cámara y Encuadre
+            </h2>
+
+            <div>
+              <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                <span>Campo de visión (FOV)</span>
+                <span className="font-mono text-zinc-200">{telemetry.fov}°</span>
+              </div>
+              <input
+                type="range"
+                min={18}
+                max={85}
+                step={1}
+                value={telemetry.fov}
+                onChange={(e) => engineRef.current?.setFov(Number(e.target.value))}
+                className="w-full accent-sky-400 cursor-pointer"
+              />
+            </div>
+
+            <div>
+              <span className="block text-[11px] text-zinc-400 mb-1.5">Relación de aspecto</span>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: '16:9', label: '16:9' },
+                    { id: '9:16', label: '9:16' },
+                    { id: '1:1', label: '1:1' },
+                    { id: 'free', label: 'Libre' },
+                  ] as const
+                ).map((ar) => (
+                  <button
+                    key={ar.id}
+                    type="button"
+                    onClick={() => setAspectRatio(ar.id)}
+                    className={`py-1 rounded text-[11px] font-mono border cursor-pointer ${
+                      aspectRatio === ar.id
+                        ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                        : 'border-zinc-800 bg-zinc-900 text-zinc-400'
+                    }`}
+                  >
+                    {ar.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowRuleOfThirds((v) => !v)}
+              className={`w-full inline-flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer ${
+                showRuleOfThirds
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                  : 'border-zinc-800 bg-zinc-900 text-zinc-300'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Grid className="w-3.5 h-3.5" />
+                Regla de Tercios
+              </span>
+              <span className="text-[10px] font-mono">{showRuleOfThirds ? 'ON' : 'OFF'}</span>
+            </button>
+
+            {/* Camera Bookmarks */}
+            <div className="space-y-2">
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={bookmarkName}
+                  onChange={(e) => setBookmarkName(e.target.value)}
+                  placeholder="Nombre marcador..."
+                  className="flex-1 rounded-md bg-zinc-900 border border-zinc-800 px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-sky-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!engineRef.current) return;
+                    const name = bookmarkName.trim() || `Ángulo ${bookmarks.length + 1}`;
+                    setBookmarks(engineRef.current.addCameraBookmark(name));
+                    setBookmarkName('');
+                  }}
+                  className="rounded-md bg-sky-500/20 border border-sky-500/40 text-sky-300 px-2 py-1 text-xs cursor-pointer"
+                  title="Guardar ángulo actual"
+                >
+                  <Bookmark className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {bookmarks.length > 0 && (
+                <div className="space-y-1">
+                  {bookmarks.map((bm) => (
+                    <div
+                      key={bm.id}
+                      className="flex items-center justify-between rounded-md bg-zinc-900 border border-zinc-800 px-2 py-1 text-[11px]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => engineRef.current?.setCamera(bm.position, bm.target, bm.fov)}
+                        className="text-left text-zinc-200 hover:text-amber-300 truncate flex-1 cursor-pointer"
+                      >
+                        {bm.name} ({bm.fov}°)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!engineRef.current) return;
+                          setBookmarks(engineRef.current.deleteCameraBookmark(bm.id));
+                        }}
+                        className="text-zinc-500 hover:text-red-400 ml-1 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyCameraCode()}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 py-1.5 text-xs text-zinc-300 cursor-pointer"
+            >
+              {copiedCode ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  Código copiado
+                </>
+              ) : (
+                <>
+                  <Code2 className="w-3.5 h-3.5 text-zinc-400" />
+                  Copiar código Three.js
+                </>
+              )}
+            </button>
+          </section>
+
+          {/* Animation Controls */}
+          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+              <Film className="w-3.5 h-3.5 text-emerald-400" />
+              Animación Procedural
+            </h2>
+
+            {modelAnimations.length > 0 && target.kind !== 'scene' && (
+              <select
+                value={activeAnimId ?? ''}
+                onChange={(e) => {
+                  const id = e.target.value || null;
+                  setActiveAnimId(id);
+                  engineRef.current?.setActiveAnimation(id);
+                }}
+                className="w-full rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200"
+              >
+                {modelAnimations.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {activeAnimDef?.controls?.map((ctrl) => {
+              const val = animValues[ctrl.key] ?? ctrl.defaultValue;
+              if (ctrl.type === 'boolean') {
+                return (
+                  <label
+                    key={ctrl.key}
+                    className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-xs text-zinc-200 cursor-pointer"
+                  >
+                    <span>{ctrl.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(val)}
+                      onChange={(e) => {
+                        const next = { ...animValues, [ctrl.key]: e.target.checked };
+                        setAnimValues(next);
+                        engineRef.current?.setAnimationOptions({ [ctrl.key]: e.target.checked });
+                      }}
+                      className="accent-amber-500"
+                    />
+                  </label>
+                );
+              }
+              return (
+                <div key={ctrl.key}>
+                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                    <span>{ctrl.label}</span>
+                    <span className="font-mono text-zinc-200">{Number(val).toFixed(1)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={ctrl.min ?? 0}
+                    max={ctrl.max ?? 2}
+                    step={ctrl.step ?? 0.1}
+                    value={Number(val)}
+                    onChange={(e) => {
+                      const num = parseFloat(e.target.value);
+                      const next = { ...animValues, [ctrl.key]: num };
+                      setAnimValues(next);
+                      engineRef.current?.setAnimationOptions({ [ctrl.key]: num });
+                    }}
+                    className="w-full accent-emerald-400 cursor-pointer"
+                  />
+                </div>
+              );
+            })}
+
+            <p className="text-[11px] text-zinc-500 leading-relaxed">
+              Vuelo cámara: <code className="text-zinc-400">Shift+W / A / S / D / Q / Shift+E</code>.
+              Transformaciones: <code className="text-zinc-400">W / E / R</code>.
+            </p>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
