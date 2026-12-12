@@ -1,4 +1,4 @@
-import type { SavedSceneState } from '../assets/types';
+import type { SavedKeyframeClip, SavedSceneState } from '../assets/types';
 import type { ProjectsManifest } from '../types/project';
 
 export async function fetchProjects(): Promise<ProjectsManifest> {
@@ -64,6 +64,26 @@ export async function saveTheatreState(id: string, state: unknown): Promise<void
   });
   if (!res.ok) {
     throw new Error(`Error al guardar estado Theatre.js (${res.status})`);
+  }
+}
+
+export async function fetchKeyframeClip(id: string): Promise<SavedKeyframeClip | null> {
+  const res = await fetch(`/api/animations/${encodeURIComponent(id)}`);
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`Error al cargar keyframes (${res.status})`);
+  }
+  return (await res.json()) as SavedKeyframeClip;
+}
+
+export async function saveKeyframeClip(id: string, clip: SavedKeyframeClip): Promise<void> {
+  const res = await fetch(`/api/animations/${encodeURIComponent(id)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(clip),
+  });
+  if (!res.ok) {
+    throw new Error(`Error al guardar keyframes (${res.status})`);
   }
 }
 

@@ -132,3 +132,27 @@ export interface SavedSceneState {
   cameraBookmarks: CameraBookmark[];
   updatedAt: string;
 }
+
+export type KeyframeEasing = 'linear' | 'ease-in-out' | 'hold';
+
+export interface BoneKeyframe {
+  id: string;
+  time: number; // normalized [0..1]
+  position: [number, number, number];
+  rotation: [number, number, number]; // Euler XYZ in radians
+  scale: [number, number, number];
+  easing: KeyframeEasing;
+}
+
+export interface SkeletonKeyframeTrack {
+  boneKey: string;
+  label: string;
+  keyframes: BoneKeyframe[];
+}
+
+export interface SavedKeyframeClip {
+  id: string;
+  durationSec: number;
+  tracks: SkeletonKeyframeTrack[];
+  updatedAt: string;
+}

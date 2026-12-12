@@ -61,6 +61,7 @@ export async function exportPngSequenceZip(
   const prevFloorVisible = engine.lightsRig.studioFloor.visible;
   const prevGridVisible = engine.lightsRig.studioGrid.visible;
   const prevHelperVisible = engine.transformControls.getHelper().visible;
+  const prevSkeletonVisible = engine.skeletonHelperGroup.visible;
 
   const originalMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
   const holdoutMat = new THREE.MeshBasicMaterial({
@@ -76,8 +77,9 @@ export async function exportPngSequenceZip(
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
 
-    // Hide transform gizmo during render
+    // Hide transform gizmo and skeleton overlay during render
     engine.transformControls.getHelper().visible = false;
+    engine.skeletonHelperGroup.visible = false;
 
     if (mode === 'fx-pass') {
       scene.background = null;
@@ -140,6 +142,7 @@ export async function exportPngSequenceZip(
     engine.lightsRig.studioFloor.visible = prevFloorVisible;
     engine.lightsRig.studioGrid.visible = prevGridVisible;
     engine.transformControls.getHelper().visible = prevHelperVisible;
+    engine.skeletonHelperGroup.visible = prevSkeletonVisible;
 
     scene.background = prevBackground;
     scene.fog = prevFog;

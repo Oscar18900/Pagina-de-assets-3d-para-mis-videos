@@ -10,16 +10,40 @@ import {
 import type {
   CameraBookmark,
   DetailLevel,
+  KeyframeEasing,
   LightingPresetId,
+  SavedKeyframeClip,
   SavedSceneObjectTransform,
   SavedSceneState,
   SceneObjectEntry,
+  SkeletonKeyframeTrack,
 } from '../assets/types';
 import type { AssetKind } from '../types/project';
-import { fetchSceneState, saveSceneState } from './apiClient';
+import {
+  fetchKeyframeClip,
+  fetchSceneState,
+  saveKeyframeClip,
+  saveSceneState,
+} from './apiClient';
+import {
+  createBaselineTracksFromRig,
+  deleteKeyframe as deleteKeyframeFromTracks,
+  evaluateKeyframeTracks,
+  moveKeyframe as moveKeyframeInTracks,
+  sampleProceduralToKeyframes,
+  setKeyframeEasing as setKeyframeEasingInTracks,
+  upsertKeyframeAtTime,
+} from './keyframeTrackSystem';
 import { applyLightingPreset, type StudioLightsRig } from './lightingPresets';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
+export type AnimationMode = 'procedural' | 'keyframes';
+
+export interface BoneTransformReadout {
+  boneKey: string;
+  position: [number, number, number];
+  rotationDeg: [number, number, number];
+}
 
 export interface StudioTelemetry {
   triangles: number;
@@ -44,6 +68,11 @@ export interface StudioEngineCallbacks {
   onSelectionChanged?: (selectedInstanceId: string | null) => void;
   onPlayStateChanged?: (playing: boolean) => void;
   onLoaded?: (info: { name: string; durationSec: number; animationId: string | null }) => void;
+  onAnimationModeChanged?: (mode: AnimationMode) => void;
+  onKeyframeTracksChanged?: (tracks: SkeletonKeyframeTrack[]) => void;
+  onBoneSelected?: (boneKey: string | null, readout: BoneTransformReadout | null) => void;
+  onBoneTransformChanged?: (readout: BoneTransformReadout) => void;
+  onTransformModeChanged?: (mode: TransformMode) => void;
 }
 
 export interface ExportHookOptions {
@@ -84,6 +113,7 @@ export class StudioEngine {
   public readonly transformControls: TransformControls;
   public readonly worldGroup: THREE.Group;
   public readonly fxGroup: THREE.Group;
+  public readonly skeletonHelperGroup: THREE.Group;
   public readonly lightsRig: StudioLightsRig;
 
   private container: HTMLElement;
@@ -101,6 +131,15 @@ export class StudioEngine {
   private animationOptions: Record<string, unknown> = {};
   private externalMixers: THREE.AnimationMixer[] = [];
   private durationSec = 3.2;
+
+  private animationMode: AnimationMode = 'procedural';
+  private keyframeTracks: SkeletonKeyframeTrack[] = [];
+  private selectedBoneKey: string | null = null;
+  private autoKey = true;
+  private showSkeleton = false;
+  private skeletonJointMeshes = new Map<string, THREE.Mesh>();
+  private skeletonLines: THREE.LineSegments | null = null;
+  private boneChangedDuringDrag = false;
 
   private playing = true;
   private playbackSpeed = 1;
@@ -135,8 +174,12 @@ export class StudioEngine {
     this.worldGroup.name = 'worldGroup';
     this.fxGroup = new THREE.Group();
     this.fxGroup.name = 'fxGroup';
+    this.skeletonHelperGroup = new THREE.Group();
+    this.skeletonHelperGroup.name = 'skeletonHelperGroup';
+    this.skeletonHelperGroup.visible = false;
     this.scene.add(this.worldGroup);
     this.scene.add(this.fxGroup);
+    this.scene.add(this.skeletonHelperGroup);
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
@@ -151,6 +194,23 @@ export class StudioEngine {
     this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
     this.transformControls.addEventListener('dragging-changed', (event) => {
       this.controls.enabled = !event.value;
+      if (!event.value && this.boneChangedDuringDrag && this.selectedBoneKey) {
+        this.boneChangedDuringDrag = false;
+        if (this.autoKey && this.animationMode === 'keyframes') {
+          this.upsertBoneKeyframe(this.selectedBoneKey);
+        }
+      }
+    });
+    this.transformControls.addEventListener('objectChange', () => {
+      if (this.selectedBoneKey) {
+        this.boneChangedDuringDrag = true;
+        this.worldGroup.updateMatrixWorld(true);
+        this.updateSkeletonOverlay();
+        const readout = this.getBoneReadout(this.selectedBoneKey);
+        if (readout) {
+          this.callbacks.onBoneTransformChanged?.(readout);
+        }
+      }
     });
     this.scene.add(this.transformControls.getHelper());
 
@@ -222,6 +282,20 @@ export class StudioEngine {
       -((e.clientY - rect.top) / rect.height) * 2 + 1
     );
     this.raycaster.setFromCamera(ndc, this.camera);
+
+    // Check skeleton joints first when skeleton overlay is visible
+    if (this.showSkeleton && this.skeletonHelperGroup.visible) {
+      const jointMeshes = Array.from(this.skeletonJointMeshes.values());
+      const jointHits = this.raycaster.intersectObjects(jointMeshes, false);
+      if (jointHits.length > 0) {
+        const boneKey = jointHits[0].object.userData.boneKey as string | undefined;
+        if (boneKey) {
+          this.selectBone(boneKey);
+          return;
+        }
+      }
+    }
+
     const hits = this.raycaster.intersectObjects(this.worldGroup.children, true);
     if (hits.length === 0) {
       this.selectObject(null);
@@ -289,15 +363,37 @@ export class StudioEngine {
       this.cameraBookmarks = savedState.cameraBookmarks ?? [];
     }
 
+    // Load saved skeleton keyframe clip if present
+    const clipKey = this.getKeyframeClipKey();
+    const savedClip = clipKey ? await fetchKeyframeClip(clipKey).catch(() => null) : null;
+    if (savedClip && Array.isArray(savedClip.tracks) && savedClip.tracks.length > 0) {
+      this.keyframeTracks = savedClip.tracks;
+      this.durationSec = savedClip.durationSec || this.durationSec;
+      this.animationMode = 'keyframes';
+    } else {
+      this.keyframeTracks = [];
+      this.animationMode = 'procedural';
+    }
+
     this.rebuildActiveTarget(savedState);
+  }
+
+  private getKeyframeClipKey(): string | null {
+    if (!this.target) return null;
+    return this.target.sceneStateId ?? `${this.target.kind}_${this.target.id}`;
   }
 
   private clearGroups(): void {
     this.transformControls.detach();
     this.selectedInstanceId = null;
+    this.selectedBoneKey = null;
     this.callbacks.onSelectionChanged?.(null);
+    this.callbacks.onBoneSelected?.(null, null);
     this.worldGroup.clear();
     this.fxGroup.clear();
+    this.skeletonHelperGroup.clear();
+    this.skeletonJointMeshes.clear();
+    this.skeletonLines = null;
     this.objects = [];
     this.sceneUpdater = null;
     this.singleModelRig = null;
@@ -405,8 +501,18 @@ export class StudioEngine {
     }
 
     this.applyLighting();
+    this.buildSkeletonOverlay();
     this.applyFrame(this.normalizedTime);
+
+    // Initialize baseline keyframe tracks if rig exists and none loaded yet
+    const rig = this.getActiveRig();
+    if (rig && this.keyframeTracks.length === 0) {
+      this.keyframeTracks = createBaselineTracksFromRig(rig);
+    }
+
     this.callbacks.onObjectsChanged?.([...this.objects]);
+    this.callbacks.onAnimationModeChanged?.(this.animationMode);
+    this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
     this.callbacks.onLoaded?.({
       name: displayName,
       durationSec: this.durationSec,
@@ -543,8 +649,14 @@ export class StudioEngine {
 
   public selectObject(instanceId: string | null): void {
     this.selectedInstanceId = instanceId;
+    if (instanceId !== null && this.selectedBoneKey !== null) {
+      this.selectedBoneKey = null;
+      this.callbacks.onBoneSelected?.(null, null);
+    }
     if (!instanceId) {
-      this.transformControls.detach();
+      if (!this.selectedBoneKey) {
+        this.transformControls.detach();
+      }
     } else {
       const entry = this.objects.find((o) => o.instanceId === instanceId);
       if (entry) {
@@ -554,6 +666,7 @@ export class StudioEngine {
       }
     }
     this.callbacks.onSelectionChanged?.(this.selectedInstanceId);
+    this.updateSkeletonOverlay();
   }
 
   public duplicateSelectedObject(): void {
@@ -625,6 +738,7 @@ export class StudioEngine {
 
   public setTransformMode(mode: TransformMode): void {
     this.transformControls.setMode(mode);
+    this.callbacks.onTransformModeChanged?.(mode);
   }
 
   public setDetailLevel(level: DetailLevel): void {
@@ -745,18 +859,26 @@ export class StudioEngine {
     const t = ((normalizedTime % 1) + 1) % 1;
     this.normalizedTime = t;
 
+    const useKeyframes = this.animationMode === 'keyframes' && this.keyframeTracks.length > 0;
+
     if (this.sceneUpdater) {
       this.sceneUpdater(t, this.animationOptions);
     }
 
-    if (this.singleModelRig && this.activeAnimationId) {
-      const anim = getAnimationById(this.activeAnimationId);
-      anim?.update(this.singleModelRig, t, this.animationOptions);
+    if (this.singleModelRig) {
+      if (useKeyframes) {
+        evaluateKeyframeTracks(this.singleModelRig, this.keyframeTracks, t);
+      } else if (this.activeAnimationId) {
+        const anim = getAnimationById(this.activeAnimationId);
+        anim?.update(this.singleModelRig, t, this.animationOptions);
+      }
     }
 
-    // Also update any extra added animated models
+    // Also update any extra added animated models or scene hero rig in keyframe mode
     for (const obj of this.objects) {
-      if (obj.rig && obj.animationId && obj.rig !== this.singleModelRig && this.target?.kind !== 'scene') {
+      if (useKeyframes && obj.rig && obj.rig === this.getActiveRig() && obj.rig !== this.singleModelRig) {
+        evaluateKeyframeTracks(obj.rig, this.keyframeTracks, t);
+      } else if (obj.rig && obj.animationId && obj.rig !== this.singleModelRig && this.target?.kind !== 'scene') {
         const anim = getAnimationById(obj.animationId);
         anim?.update(obj.rig, t, this.animationOptions);
       } else if (obj.rig && obj.animationId && obj.instanceId !== 'smilodon-hero' && this.target?.kind === 'scene') {
@@ -771,6 +893,302 @@ export class StudioEngine {
 
     this.worldGroup.updateMatrixWorld(true);
     this.fxGroup.updateMatrixWorld(true);
+    this.updateSkeletonOverlay();
+
+    if (this.selectedBoneKey) {
+      const readout = this.getBoneReadout(this.selectedBoneKey);
+      if (readout) {
+        this.callbacks.onBoneTransformChanged?.(readout);
+      }
+    }
+  }
+
+  // ---- Skeleton & Keyframe Dope Sheet Controls ----
+
+  public getActiveRig(): Record<string, THREE.Object3D> | null {
+    if (this.singleModelRig) return this.singleModelRig;
+    if (this.selectedInstanceId) {
+      const selected = this.objects.find((o) => o.instanceId === this.selectedInstanceId);
+      if (selected?.rig) return selected.rig;
+    }
+    const firstRigged = this.objects.find((o) => o.rig && Object.keys(o.rig).length > 1);
+    return firstRigged?.rig ?? null;
+  }
+
+  public getAnimationMode(): AnimationMode {
+    return this.animationMode;
+  }
+
+  public setAnimationMode(mode: AnimationMode): void {
+    this.animationMode = mode;
+    if (mode === 'keyframes' && this.keyframeTracks.length === 0) {
+      const rig = this.getActiveRig();
+      if (rig) {
+        this.keyframeTracks = createBaselineTracksFromRig(rig);
+        this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
+      }
+    }
+    this.applyFrame(this.normalizedTime);
+    this.callbacks.onAnimationModeChanged?.(mode);
+  }
+
+  public setAutoKey(enabled: boolean): void {
+    this.autoKey = enabled;
+  }
+
+  public setShowSkeleton(show: boolean): void {
+    this.showSkeleton = show;
+    this.skeletonHelperGroup.visible = show;
+    if (show) {
+      this.buildSkeletonOverlay();
+      this.updateSkeletonOverlay();
+    }
+  }
+
+  public selectBone(boneKey: string | null): void {
+    this.selectedBoneKey = boneKey;
+    if (!boneKey) {
+      this.transformControls.detach();
+      this.callbacks.onBoneSelected?.(null, null);
+      this.updateSkeletonOverlay();
+      return;
+    }
+
+    const rig = this.getActiveRig();
+    const bone = rig?.[boneKey];
+    if (!bone) {
+      this.selectedBoneKey = null;
+      this.callbacks.onBoneSelected?.(null, null);
+      return;
+    }
+
+    this.selectedInstanceId = null;
+    this.callbacks.onSelectionChanged?.(null);
+    this.transformControls.attach(bone);
+    this.setTransformMode('rotate');
+    this.callbacks.onBoneSelected?.(boneKey, this.getBoneReadout(boneKey));
+    this.updateSkeletonOverlay();
+  }
+
+  public getBoneReadout(boneKey: string): BoneTransformReadout | null {
+    const rig = this.getActiveRig();
+    const bone = rig?.[boneKey];
+    if (!bone) return null;
+    const radToDeg = 180 / Math.PI;
+    return {
+      boneKey,
+      position: [
+        Number(bone.position.x.toFixed(3)),
+        Number(bone.position.y.toFixed(3)),
+        Number(bone.position.z.toFixed(3)),
+      ],
+      rotationDeg: [
+        Number((bone.rotation.x * radToDeg).toFixed(1)),
+        Number((bone.rotation.y * radToDeg).toFixed(1)),
+        Number((bone.rotation.z * radToDeg).toFixed(1)),
+      ],
+    };
+  }
+
+  public bakeProceduralToKeyframes(sampleCount = 9): void {
+    const rig = this.getActiveRig();
+    if (!rig) return;
+
+    const prevPlaying = this.playing;
+    const prevTime = this.normalizedTime;
+    this.setPlaying(false);
+
+    const tracks = sampleProceduralToKeyframes(
+      rig,
+      (t) => {
+        if (this.sceneUpdater) {
+          this.sceneUpdater(t, this.animationOptions);
+        }
+        if (this.singleModelRig && this.activeAnimationId) {
+          getAnimationById(this.activeAnimationId)?.update(
+            this.singleModelRig,
+            t,
+            this.animationOptions
+          );
+        }
+      },
+      sampleCount
+    );
+
+    this.keyframeTracks = tracks;
+    this.animationMode = 'keyframes';
+    this.applyFrame(prevTime);
+    this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
+    this.callbacks.onAnimationModeChanged?.('keyframes');
+    if (prevPlaying) this.setPlaying(true);
+  }
+
+  public upsertBoneKeyframe(boneKey: string, easing: KeyframeEasing = 'ease-in-out'): void {
+    const rig = this.getActiveRig();
+    const bone = rig?.[boneKey];
+    if (!bone) return;
+
+    this.keyframeTracks = upsertKeyframeAtTime(
+      this.keyframeTracks,
+      boneKey,
+      this.normalizedTime,
+      bone,
+      easing
+    );
+    this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
+  }
+
+  public moveBoneKeyframe(boneKey: string, keyframeId: string, newTime: number): void {
+    this.keyframeTracks = moveKeyframeInTracks(this.keyframeTracks, boneKey, keyframeId, newTime);
+    this.applyFrame(this.normalizedTime);
+    this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
+  }
+
+  public deleteBoneKeyframe(boneKey: string, keyframeId: string): void {
+    this.keyframeTracks = deleteKeyframeFromTracks(this.keyframeTracks, boneKey, keyframeId);
+    this.applyFrame(this.normalizedTime);
+    this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
+  }
+
+  public setBoneKeyframeEasing(
+    boneKey: string,
+    keyframeId: string,
+    easing: KeyframeEasing
+  ): void {
+    this.keyframeTracks = setKeyframeEasingInTracks(
+      this.keyframeTracks,
+      boneKey,
+      keyframeId,
+      easing
+    );
+    this.applyFrame(this.normalizedTime);
+    this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
+  }
+
+  public updateBoneTransform(
+    boneKey: string,
+    position: [number, number, number],
+    rotationDeg: [number, number, number]
+  ): void {
+    const rig = this.getActiveRig();
+    const bone = rig?.[boneKey];
+    if (!bone) return;
+
+    const degToRad = Math.PI / 180;
+    bone.position.set(...position);
+    bone.rotation.set(
+      rotationDeg[0] * degToRad,
+      rotationDeg[1] * degToRad,
+      rotationDeg[2] * degToRad
+    );
+    this.worldGroup.updateMatrixWorld(true);
+    this.updateSkeletonOverlay();
+
+    if (this.autoKey && this.animationMode === 'keyframes') {
+      this.upsertBoneKeyframe(boneKey);
+    }
+    const readout = this.getBoneReadout(boneKey);
+    if (readout) {
+      this.callbacks.onBoneTransformChanged?.(readout);
+    }
+  }
+
+  public async saveCurrentKeyframes(): Promise<string> {
+    const clipKey = this.getKeyframeClipKey();
+    if (!clipKey) throw new Error('No hay asset activo para guardar keyframes');
+    const clip: SavedKeyframeClip = {
+      id: clipKey,
+      durationSec: this.durationSec,
+      tracks: this.keyframeTracks,
+      updatedAt: new Date().toISOString(),
+    };
+    await saveKeyframeClip(clipKey, clip);
+    return `data/animations/${clipKey}.json`;
+  }
+
+  private buildSkeletonOverlay(): void {
+    this.skeletonHelperGroup.clear();
+    this.skeletonJointMeshes.clear();
+    this.skeletonLines = null;
+
+    const rig = this.getActiveRig();
+    if (!rig) return;
+
+    const sphereGeo = new THREE.SphereGeometry(0.036, 8, 8);
+    const linePositions: number[] = [];
+
+    for (const [boneKey, obj] of Object.entries(rig)) {
+      if (boneKey === 'root') continue;
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const joint = new THREE.Mesh(sphereGeo, mat);
+      joint.name = `sk_joint_${boneKey}`;
+      joint.renderOrder = 999;
+      joint.userData.boneKey = boneKey;
+      joint.userData.isSkeletonHelper = true;
+      this.skeletonHelperGroup.add(joint);
+      this.skeletonJointMeshes.set(boneKey, joint);
+
+      if (obj.parent && obj.parent !== this.worldGroup) {
+        linePositions.push(0, 0, 0, 0, 0, 0);
+      }
+    }
+
+    if (linePositions.length > 0) {
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePositions, 3));
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.85,
+      });
+      this.skeletonLines = new THREE.LineSegments(lineGeo, lineMat);
+      this.skeletonLines.renderOrder = 998;
+      this.skeletonLines.userData.isSkeletonHelper = true;
+      this.skeletonHelperGroup.add(this.skeletonLines);
+    }
+  }
+
+  private updateSkeletonOverlay(): void {
+    if (!this.showSkeleton || !this.skeletonHelperGroup.visible) return;
+    const rig = this.getActiveRig();
+    if (!rig) return;
+
+    const worldPos = new THREE.Vector3();
+    const parentPos = new THREE.Vector3();
+    const lineCoords: number[] = [];
+
+    for (const [boneKey, joint] of this.skeletonJointMeshes.entries()) {
+      const obj = rig[boneKey];
+      if (!obj) continue;
+      obj.getWorldPosition(worldPos);
+      joint.position.copy(worldPos);
+
+      const isSelected = boneKey === this.selectedBoneKey;
+      const mat = joint.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(isSelected ? 0x22d3ee : 0xf59e0b);
+      joint.scale.setScalar(isSelected ? 1.45 : 1.0);
+
+      if (obj.parent && obj.parent !== this.worldGroup) {
+        obj.parent.getWorldPosition(parentPos);
+        lineCoords.push(parentPos.x, parentPos.y, parentPos.z, worldPos.x, worldPos.y, worldPos.z);
+      }
+    }
+
+    if (this.skeletonLines && lineCoords.length > 0) {
+      const attr = this.skeletonLines.geometry.attributes.position as THREE.BufferAttribute;
+      if (attr.count * 3 === lineCoords.length) {
+        for (let i = 0; i < lineCoords.length; i++) {
+          attr.array[i] = lineCoords[i];
+        }
+        attr.needsUpdate = true;
+      }
+    }
   }
 
   public async saveCurrentScene(): Promise<string> {
@@ -793,7 +1211,7 @@ export class StudioEngine {
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
-        if (!mesh.visible || mesh.name === 'studioFloor') return;
+        if (!mesh.visible || mesh.name === 'studioFloor' || mesh.userData.isSkeletonHelper) return;
         const geo = mesh.geometry;
         if (geo.index) {
           triangles += geo.index.count / 3;

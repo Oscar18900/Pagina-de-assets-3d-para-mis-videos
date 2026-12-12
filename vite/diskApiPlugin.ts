@@ -62,6 +62,7 @@ function sendJson(res: ServerResponse, statusCode: number, data: unknown): void 
 export function diskApiPlugin(rootDir: string = process.cwd()): Plugin {
   const dataDir = path.join(rootDir, 'data');
   const scenesDir = path.join(dataDir, 'scenes');
+  const animationsDir = path.join(dataDir, 'animations');
   const theatreDir = path.join(dataDir, 'theatre');
   const exportsDir = path.join(rootDir, 'exports');
   const projectsFile = path.join(dataDir, 'projects.json');
@@ -69,6 +70,7 @@ export function diskApiPlugin(rootDir: string = process.cwd()): Plugin {
   const ensureDirectories = () => {
     fs.mkdirSync(dataDir, { recursive: true });
     fs.mkdirSync(scenesDir, { recursive: true });
+    fs.mkdirSync(animationsDir, { recursive: true });
     fs.mkdirSync(theatreDir, { recursive: true });
     fs.mkdirSync(exportsDir, { recursive: true });
     if (!fs.existsSync(projectsFile)) {
@@ -143,6 +145,33 @@ export function diskApiPlugin(rootDir: string = process.cwd()): Plugin {
               const parsed = JSON.parse(body);
               fs.writeFileSync(filePath, JSON.stringify(parsed, null, 2), 'utf-8');
               sendJson(res, 200, { ok: true, id, path: `data/scenes/${id}.json` });
+              return;
+            }
+          }
+
+          // /api/animations/:id
+          if (urlPath.startsWith('/api/animations/')) {
+            const id = sanitizeId(decodeURIComponent(urlPath.slice('/api/animations/'.length)));
+            if (!id) {
+              sendJson(res, 400, { error: 'ID de animación inválido' });
+              return;
+            }
+            const filePath = path.join(animationsDir, `${id}.json`);
+            if (method === 'GET') {
+              if (!fs.existsSync(filePath)) {
+                sendJson(res, 404, { error: 'Clip de keyframes no encontrado', id });
+                return;
+              }
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(fs.readFileSync(filePath, 'utf-8'));
+              return;
+            }
+            if (method === 'POST') {
+              const body = (await readRequestBody(req)).toString('utf-8');
+              const parsed = JSON.parse(body);
+              fs.writeFileSync(filePath, JSON.stringify(parsed, null, 2), 'utf-8');
+              sendJson(res, 200, { ok: true, id, path: `data/animations/${id}.json` });
               return;
             }
           }

@@ -11,8 +11,6 @@ import {
   Grid,
   Layers,
   Move,
-  Pause,
-  Play,
   Plus,
   RotateCw,
   Save,
@@ -27,8 +25,10 @@ import type {
   AspectRatioId,
   CameraBookmark,
   DetailLevel,
+  KeyframeEasing,
   LightingPresetId,
   SceneObjectEntry,
+  SkeletonKeyframeTrack,
 } from '../assets/types';
 import { LIGHTING_PRESETS } from '../studio/lightingPresets';
 import { bakeWorldToGlb } from '../studio/glbBaker';
@@ -36,6 +36,8 @@ import { importExternalGlbFile } from '../studio/glbImporter';
 import { exportPngSequenceZip } from '../studio/pngExporter';
 import {
   StudioEngine,
+  type AnimationMode,
+  type BoneTransformReadout,
   type ExportHookOptions,
   type StudioTelemetry,
   type TransformMode,
@@ -44,6 +46,7 @@ import { theatreManager } from '../studio/theatreManager';
 import { exportVideoClip } from '../studio/videoExporter';
 import type { AssetKind } from '../types/project';
 import { ExportModal } from './ExportModal';
+import { KeyframeTimeline } from './KeyframeTimeline';
 import { ViewportOverlays } from './ViewportOverlays';
 
 interface StudioViewProps {
@@ -99,6 +102,13 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const [showExportModal, setShowExportModal] = useState(false);
   const [theatreVisible, setTheatreVisible] = useState(false);
 
+  const [animationMode, setAnimationMode] = useState<AnimationMode>('procedural');
+  const [keyframeTracks, setKeyframeTracks] = useState<SkeletonKeyframeTrack[]>([]);
+  const [selectedBoneKey, setSelectedBoneKey] = useState<string | null>(null);
+  const [boneReadout, setBoneReadout] = useState<BoneTransformReadout | null>(null);
+  const [autoKey, setAutoKey] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(target.kind === 'animation' || target.kind === 'model');
+
   const availableModels = useMemo(() => getModels(), []);
   const modelAnimations = useMemo(() => {
     if (target.kind === 'model') return getAnimationsForModel(target.id);
@@ -131,6 +141,14 @@ export function StudioView({ target, onBack }: StudioViewProps) {
       onObjectsChanged: (list) => setObjects(list),
       onSelectionChanged: (id) => setSelectedId(id),
       onPlayStateChanged: (p) => setPlaying(p),
+      onAnimationModeChanged: (m) => setAnimationMode(m),
+      onKeyframeTracksChanged: (tracks) => setKeyframeTracks(tracks),
+      onBoneSelected: (boneKey, readout) => {
+        setSelectedBoneKey(boneKey);
+        setBoneReadout(readout);
+      },
+      onBoneTransformChanged: (readout) => setBoneReadout(readout),
+      onTransformModeChanged: (m) => setTransformMode(m),
       onLoaded: (info) => {
         setAssetName(info.name);
         setDurationSec(info.durationSec);
@@ -138,6 +156,10 @@ export function StudioView({ target, onBack }: StudioViewProps) {
         setDetailLevel(engine.getDetailLevel());
         setLighting(engine.getLightingPreset());
         setBookmarks(engine.getCameraBookmarks());
+        if (target.kind === 'animation' || target.kind === 'model') {
+          engine.setShowSkeleton(true);
+          setShowSkeleton(true);
+        }
       },
     });
     engineRef.current = engine;
@@ -243,11 +265,11 @@ export function StudioView({ target, onBack }: StudioViewProps) {
     showToast(`Escena guardada en ${savedPath}`);
   };
 
-  const handleSaveTheatre = async () => {
-    const ok = await theatreManager.saveCurrentState();
-    if (ok) {
-      showToast(`Keyframes guardados en data/theatre/${target.sceneStateId ?? target.id}.json`);
-    }
+  const handleSaveKeyframes = async () => {
+    if (!engineRef.current) return;
+    const savedAnimPath = await engineRef.current.saveCurrentKeyframes();
+    await theatreManager.saveCurrentState().catch(() => false);
+    showToast(`Keyframes guardados en ${savedAnimPath}`);
   };
 
   const handleCopyCameraCode = async () => {
@@ -357,9 +379,9 @@ export function StudioView({ target, onBack }: StudioViewProps) {
 
           <button
             type="button"
-            onClick={() => void handleSaveTheatre()}
+            onClick={() => void handleSaveKeyframes()}
             className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
-            title="Guardar estado de Theatre.js en data/theatre/"
+            title="Guardar keyframes del esqueleto y Theatre.js en disco"
           >
             <Save className="w-3.5 h-3.5 text-purple-400" />
             Guardar Keyframes
@@ -570,60 +592,73 @@ export function StudioView({ target, onBack }: StudioViewProps) {
             )}
           </div>
 
-          {/* Bottom Timeline Transport Bar */}
-          <div className="h-12 shrink-0 border-t border-zinc-800 bg-zinc-950 px-4 flex items-center gap-4">
-            <button
-              type="button"
-              onClick={() => engineRef.current?.setPlaying(!playing)}
-              className="h-8 w-8 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 flex items-center justify-center cursor-pointer"
-              title="Reproducir / Pausar (Espacio)"
-            >
-              {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 fill-current" />}
-            </button>
-
-            <div className="flex-1 flex items-center gap-3">
-              <span className="text-[11px] font-mono text-zinc-400 w-12 text-right">
-                {Math.round(normalizedTime * 100)}%
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.002}
-                value={normalizedTime}
-                onChange={(e) => {
-                  const val = parseFloat(e.target.value);
-                  engineRef.current?.setPlaying(false);
-                  engineRef.current?.applyFrame(val);
-                  setNormalizedTime(val);
-                }}
-                className="flex-1 accent-amber-500 cursor-pointer"
-              />
-              <span className="text-[11px] font-mono text-zinc-500 w-16">
-                {(normalizedTime * durationSec).toFixed(2)}s
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1">
-              {[0.25, 0.5, 1, 1.5, 2].map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => {
-                    setSpeed(s);
-                    engineRef.current?.setPlaybackSpeed(s);
-                  }}
-                  className={`px-2 py-1 rounded text-[11px] font-mono cursor-pointer ${
-                    speed === s
-                      ? 'bg-zinc-800 text-amber-300 border border-amber-500/40'
-                      : 'text-zinc-500 hover:text-zinc-300'
-                  }`}
-                >
-                  {s}x
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* Bottom After Effects-Style Skeleton Keyframe Timeline */}
+          <KeyframeTimeline
+            playing={playing}
+            normalizedTime={normalizedTime}
+            durationSec={durationSec}
+            speed={speed}
+            animationMode={animationMode}
+            tracks={keyframeTracks}
+            selectedBoneKey={selectedBoneKey}
+            boneReadout={boneReadout}
+            autoKey={autoKey}
+            showSkeleton={showSkeleton}
+            defaultExpanded={target.kind === 'animation' || target.kind === 'model'}
+            onTogglePlay={() => engineRef.current?.setPlaying(!playing)}
+            onScrub={(val) => {
+              engineRef.current?.setPlaying(false);
+              engineRef.current?.applyFrame(val);
+              setNormalizedTime(val);
+            }}
+            onSpeedChange={(s) => {
+              setSpeed(s);
+              engineRef.current?.setPlaybackSpeed(s);
+            }}
+            onModeChange={(m) => engineRef.current?.setAnimationMode(m)}
+            onBakeProcedural={(count) => {
+              engineRef.current?.bakeProceduralToKeyframes(count);
+              engineRef.current?.setShowSkeleton(true);
+              setShowSkeleton(true);
+              showToast(`Animación horneada en ${count} poses editables por hueso`);
+            }}
+            onToggleAutoKey={() => {
+              const next = !autoKey;
+              setAutoKey(next);
+              engineRef.current?.setAutoKey(next);
+            }}
+            onToggleSkeleton={() => {
+              const next = !showSkeleton;
+              setShowSkeleton(next);
+              engineRef.current?.setShowSkeleton(next);
+            }}
+            onSelectBone={(boneKey) => {
+              engineRef.current?.selectBone(boneKey);
+              if (boneKey && !showSkeleton) {
+                setShowSkeleton(true);
+                engineRef.current?.setShowSkeleton(true);
+              }
+            }}
+            onUpsertKeyframe={(boneKey) => {
+              engineRef.current?.setAnimationMode('keyframes');
+              engineRef.current?.upsertBoneKeyframe(boneKey);
+              showToast(`Keyframe guardado en ${Math.round(normalizedTime * 100)}%`);
+            }}
+            onMoveKeyframe={(boneKey, kfId, newTime) =>
+              engineRef.current?.moveBoneKeyframe(boneKey, kfId, newTime)
+            }
+            onDeleteKeyframe={(boneKey, kfId) =>
+              engineRef.current?.deleteBoneKeyframe(boneKey, kfId)
+            }
+            onChangeEasing={(boneKey, kfId, easing: KeyframeEasing) =>
+              engineRef.current?.setBoneKeyframeEasing(boneKey, kfId, easing)
+            }
+            onUpdateBoneTransform={(boneKey, pos, rotDeg) => {
+              engineRef.current?.setAnimationMode('keyframes');
+              engineRef.current?.updateBoneTransform(boneKey, pos, rotDeg);
+            }}
+            onSaveKeyframes={() => void handleSaveKeyframes()}
+          />
         </main>
 
         {/* Right Panel: Camera, Lighting & Animation */}

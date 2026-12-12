@@ -46,6 +46,7 @@ export async function exportVideoClip(
   const prevPixelRatio = renderer.getPixelRatio();
   const prevAspect = camera.aspect;
   const prevHelperVisible = engine.transformControls.getHelper().visible;
+  const prevSkeletonVisible = engine.skeletonHelperGroup.visible;
 
   const { width, height } = getExportDimensions(resolution, aspectRatio, prevAspect);
   const { mimeType, extension } = pickSupportedMimeType();
@@ -56,6 +57,7 @@ export async function exportVideoClip(
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     engine.transformControls.getHelper().visible = false;
+    engine.skeletonHelperGroup.visible = false;
 
     const stream = renderer.domElement.captureStream(fps);
     const recorder = new MediaRecorder(stream, {
@@ -94,6 +96,7 @@ export async function exportVideoClip(
     };
   } finally {
     engine.transformControls.getHelper().visible = prevHelperVisible;
+    engine.skeletonHelperGroup.visible = prevSkeletonVisible;
     renderer.setPixelRatio(prevPixelRatio);
     renderer.setSize(prevSize.x, prevSize.y, false);
     camera.aspect = prevAspect;
