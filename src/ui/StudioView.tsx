@@ -31,13 +31,19 @@ import type {
   SceneObjectEntry,
 } from '../assets/types';
 import { LIGHTING_PRESETS } from '../studio/lightingPresets';
+import { bakeWorldToGlb } from '../studio/glbBaker';
+import { importExternalGlbFile } from '../studio/glbImporter';
+import { exportPngSequenceZip } from '../studio/pngExporter';
 import {
   StudioEngine,
+  type ExportHookOptions,
   type StudioTelemetry,
   type TransformMode,
 } from '../studio/StudioEngine';
 import { theatreManager } from '../studio/theatreManager';
+import { exportVideoClip } from '../studio/videoExporter';
 import type { AssetKind } from '../types/project';
+import { ExportModal } from './ExportModal';
 import { ViewportOverlays } from './ViewportOverlays';
 
 interface StudioViewProps {
@@ -90,6 +96,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [showAddDrawer, setShowAddDrawer] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
   const [theatreVisible, setTheatreVisible] = useState(false);
 
   const availableModels = useMemo(() => getModels(), []);
@@ -136,6 +143,71 @@ export function StudioView({ target, onBack }: StudioViewProps) {
     engineRef.current = engine;
 
     void engine.loadTarget(target).then(() => {
+      if (window.__STUDIO_API__) {
+        window.__STUDIO_API__.exportAsset = async (opts: ExportHookOptions) => {
+          const fps = opts.fps ?? 30;
+          const dur = opts.durationSec ?? engine.getDurationSec();
+          const res = opts.resolution ?? '1080p';
+          const ar = opts.aspectRatio ?? '16:9';
+          const safeId = target.id.replace(/[^a-zA-Z0-9._-]/g, '_');
+
+          let bytes: Uint8Array;
+          let filename: string;
+          let mimeType: string;
+
+          if (opts.format === 'glb') {
+            const buf = await bakeWorldToGlb(engine, { fps, durationSec: dur, clipName: `${safeId}_anim` });
+            bytes = new Uint8Array(buf);
+            filename = `${safeId}.glb`;
+            mimeType = 'model/gltf-binary';
+          } else if (opts.format === 'fx-pass') {
+            const blob = await exportPngSequenceZip(engine, {
+              mode: 'fx-pass',
+              resolution: res,
+              fps,
+              durationSec: dur,
+              aspectRatio: ar,
+              holdout: opts.holdout ?? true,
+            });
+            bytes = new Uint8Array(await blob.arrayBuffer());
+            filename = `${safeId}_fx_alpha_${res}.zip`;
+            mimeType = 'application/zip';
+          } else if (opts.format === 'png-sequence') {
+            const blob = await exportPngSequenceZip(engine, {
+              mode: 'full',
+              resolution: res,
+              fps,
+              durationSec: dur,
+              aspectRatio: ar,
+            });
+            bytes = new Uint8Array(await blob.arrayBuffer());
+            filename = `${safeId}_full_${res}.zip`;
+            mimeType = 'application/zip';
+          } else {
+            const vid = await exportVideoClip(engine, {
+              resolution: res,
+              fps,
+              durationSec: dur,
+              aspectRatio: ar,
+            });
+            bytes = new Uint8Array(await vid.blob.arrayBuffer());
+            filename = `${safeId}_${res}.${vid.extension}`;
+            mimeType = vid.mimeType;
+          }
+
+          let binary = '';
+          const chunkSize = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunkSize) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+          }
+          return {
+            filename,
+            mimeType,
+            dataBase64: btoa(binary),
+          };
+        };
+      }
+
       void theatreManager.attachToAsset(
         target.sceneStateId ?? target.id,
         {
@@ -186,8 +258,20 @@ export function StudioView({ target, onBack }: StudioViewProps) {
     setTimeout(() => setCopiedCode(false), 1800);
   };
 
-  const handleImportGlbPlaceholder = () => {
+  const handleImportGlbClick = () => {
     fileInputRef.current?.click();
+  };
+
+  const handleGlbFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !engineRef.current) return;
+    try {
+      const name = await importExternalGlbFile(engineRef.current, file);
+      showToast(`Importado .glb: ${name}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Error al importar .glb');
+    }
   };
 
   const selectedObj = objects.find((o) => o.instanceId === selectedId) ?? null;
@@ -292,7 +376,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
 
           <button
             type="button"
-            onClick={() => showToast('Suite de exportación completa disponible en el Hito 4')}
+            onClick={() => setShowExportModal(true)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold px-3 py-1.5 text-xs cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -358,11 +442,11 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               type="file"
               accept=".glb,.gltf"
               className="hidden"
-              onChange={() => showToast('Importador .glb externo se activará en el Hito 4')}
+              onChange={(e) => void handleGlbFileSelected(e)}
             />
             <button
               type="button"
-              onClick={handleImportGlbPlaceholder}
+              onClick={handleImportGlbClick}
               className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 py-1.5 text-xs text-zinc-300 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5 text-sky-400" />
@@ -793,6 +877,18 @@ export function StudioView({ target, onBack }: StudioViewProps) {
           </section>
         </aside>
       </div>
+
+      <ExportModal
+        open={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        engine={engineRef.current}
+        assetId={target.id}
+        aspectRatio={aspectRatio}
+        lightingPreset={lighting}
+        defaultDurationSec={durationSec}
+        hasFx={telemetry.hasFx}
+        hasFog={telemetry.hasFog}
+      />
     </div>
   );
 }
