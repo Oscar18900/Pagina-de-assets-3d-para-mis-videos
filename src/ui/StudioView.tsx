@@ -5,12 +5,14 @@ import {
   Camera,
   Check,
   Code2,
+  Compass,
   Copy,
   Download,
   Film,
   Grid,
   Layers,
   Move,
+  Navigation,
   Plus,
   RotateCw,
   Save,
@@ -38,6 +40,7 @@ import {
   StudioEngine,
   type AnimationMode,
   type BoneTransformReadout,
+  type CameraNavMode,
   type ExportHookOptions,
   type StudioTelemetry,
   type TransformMode,
@@ -108,6 +111,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const [boneReadout, setBoneReadout] = useState<BoneTransformReadout | null>(null);
   const [autoKey, setAutoKey] = useState(true);
   const [showSkeleton, setShowSkeleton] = useState(target.kind === 'animation' || target.kind === 'model');
+  const [cameraNavMode, setCameraNavMode] = useState<CameraNavMode>('orbit');
+  const [fpsSpeed, setFpsSpeed] = useState(4.5);
 
   const availableModels = useMemo(() => getModels(), []);
   const modelAnimations = useMemo(() => {
@@ -149,6 +154,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
       },
       onBoneTransformChanged: (readout) => setBoneReadout(readout),
       onTransformModeChanged: (m) => setTransformMode(m),
+      onCameraNavModeChanged: (mode) => setCameraNavMode(mode),
       onLoaded: (info) => {
         setAssetName(info.name);
         setDurationSec(info.durationSec);
@@ -584,10 +590,53 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               </div>
             </div>
 
-            {/* Toast Notification */}
-            {statusToast && (
-              <div className="absolute top-3 right-3 rounded-lg bg-zinc-900 border border-amber-500/40 px-3 py-2 text-xs text-amber-200 shadow-lg">
-                {statusToast}
+            {/* Quick Orbit / First-Person Switcher (Top-Right of Viewport) */}
+            <div className="absolute top-3 right-3 flex flex-col items-end gap-2">
+              <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950/85 backdrop-blur p-0.5 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setCameraNavMode('orbit')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    cameraNavMode === 'orbit'
+                      ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                  title="Navegación orbital alrededor del objetivo (Tecla F)"
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  Órbita
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setCameraNavMode('first-person')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                    cameraNavMode === 'first-person'
+                      ? 'bg-amber-500 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                  title="Navegación en Primera Persona estilo Sketchfab (Tecla F)"
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  1ª Persona
+                </button>
+              </div>
+
+              {/* Toast Notification */}
+              {statusToast && (
+                <div className="rounded-lg bg-zinc-900 border border-amber-500/40 px-3 py-2 text-xs text-amber-200 shadow-lg">
+                  {statusToast}
+                </div>
+              )}
+            </div>
+
+            {/* Sketchfab-style First-Person Hint Pill */}
+            {cameraNavMode === 'first-person' && (
+              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-zinc-950/85 border border-amber-500/40 backdrop-blur px-3.5 py-1 text-[11px] text-zinc-200 shadow-lg whitespace-nowrap">
+                <span className="text-amber-400 font-semibold">1ª Persona</span> · Arrastra para
+                mirar · <code className="text-zinc-300">WASD / Flechas</code> ·{' '}
+                <code className="text-zinc-300">Q / E</code> bajar/subir · Rueda avanzar ·{' '}
+                <code className="text-zinc-300">Shift</code> turbo ·{' '}
+                <code className="text-zinc-300">F</code> Órbita
               </div>
             )}
           </div>
@@ -701,6 +750,58 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               <Camera className="w-3.5 h-3.5 text-sky-400" />
               Cámara y Encuadre
             </h2>
+
+            <div>
+              <span className="block text-[11px] text-zinc-400 mb-1.5">Modo de navegación (Tecla F)</span>
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setCameraNavMode('orbit')}
+                  className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
+                    cameraNavMode === 'orbit'
+                      ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  Órbita
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setCameraNavMode('first-person')}
+                  className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
+                    cameraNavMode === 'first-person'
+                      ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Navigation className="w-3.5 h-3.5" />
+                  1ª Persona
+                </button>
+              </div>
+            </div>
+
+            {cameraNavMode === 'first-person' && (
+              <div>
+                <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                  <span>Velocidad 1ª Persona</span>
+                  <span className="font-mono text-amber-300">{fpsSpeed.toFixed(1)} m/s</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={15}
+                  step={0.5}
+                  value={fpsSpeed}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setFpsSpeed(val);
+                    engineRef.current?.setFpsSpeed(val);
+                  }}
+                  className="w-full accent-amber-500 cursor-pointer"
+                />
+              </div>
+            )}
 
             <div>
               <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
@@ -906,8 +1007,11 @@ export function StudioView({ target, onBack }: StudioViewProps) {
             })}
 
             <p className="text-[11px] text-zinc-500 leading-relaxed">
-              Vuelo cámara: <code className="text-zinc-400">Shift+W / A / S / D / Q / Shift+E</code>.
-              Transformaciones: <code className="text-zinc-400">W / E / R</code>.
+              Modo cámara: <code className="text-zinc-400">F</code> (Órbita / 1ª Persona). En 1ª
+              Persona: <code className="text-zinc-400">WASD / Flechas / Q / E</code> + arrastrar
+              ratón (<code className="text-zinc-400">Shift</code> turbo). Transformaciones:{' '}
+              <code className="text-zinc-400">1 / 2 / 3</code> o{' '}
+              <code className="text-zinc-400">W / E / R</code> en Órbita.
             </p>
           </section>
         </aside>

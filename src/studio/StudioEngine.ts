@@ -38,6 +38,7 @@ import { applyLightingPreset, type StudioLightsRig } from './lightingPresets';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 export type AnimationMode = 'procedural' | 'keyframes';
+export type CameraNavMode = 'orbit' | 'first-person';
 
 export interface BoneTransformReadout {
   boneKey: string;
@@ -73,6 +74,7 @@ export interface StudioEngineCallbacks {
   onBoneSelected?: (boneKey: string | null, readout: BoneTransformReadout | null) => void;
   onBoneTransformChanged?: (readout: BoneTransformReadout) => void;
   onTransformModeChanged?: (mode: TransformMode) => void;
+  onCameraNavModeChanged?: (mode: CameraNavMode) => void;
 }
 
 export interface ExportHookOptions {
@@ -151,6 +153,15 @@ export class StudioEngine {
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
 
+  private cameraNavMode: CameraNavMode = 'orbit';
+  private fpsSpeed = 4.5;
+  private fpsYaw = 0;
+  private fpsPitch = 0;
+  private fpsLooking = false;
+  private fpsLastPointer = { x: 0, y: 0 };
+  private fpsVelocity = new THREE.Vector3();
+  private fpsTargetDist = 3.0;
+
   constructor(container: HTMLElement, callbacks: StudioEngineCallbacks = {}) {
     this.container = container;
     this.callbacks = callbacks;
@@ -193,7 +204,10 @@ export class StudioEngine {
 
     this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
     this.transformControls.addEventListener('dragging-changed', (event) => {
-      this.controls.enabled = !event.value;
+      if (event.value) {
+        this.fpsLooking = false;
+      }
+      this.controls.enabled = this.cameraNavMode === 'orbit' && !event.value;
       if (!event.value && this.boneChangedDuringDrag && this.selectedBoneKey) {
         this.boneChangedDuringDrag = false;
         if (this.autoKey && this.animationMode === 'keyframes') {
@@ -262,18 +276,71 @@ export class StudioEngine {
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointerup', this.onPointerUp);
+    dom.addEventListener('wheel', this.onWheel, { passive: false });
+    dom.addEventListener('contextmenu', this.onContextMenu);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onWindowPointerUp);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
   }
+
+  private onContextMenu = (e: MouseEvent) => {
+    if (this.cameraNavMode === 'first-person') {
+      e.preventDefault();
+    }
+  };
+
+  private onWindowBlur = () => {
+    this.pressedKeys.clear();
+    this.fpsLooking = false;
+    this.fpsVelocity.set(0, 0, 0);
+  };
 
   private onPointerDown = (e: PointerEvent) => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    if (this.cameraNavMode === 'first-person' && !this.transformControls.dragging) {
+      this.fpsLooking = true;
+      this.fpsLastPointer = { x: e.clientX, y: e.clientY };
+    }
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    if (!this.fpsLooking || this.cameraNavMode !== 'first-person' || this.transformControls.dragging) {
+      return;
+    }
+    const dx = e.clientX - this.fpsLastPointer.x;
+    const dy = e.clientY - this.fpsLastPointer.y;
+    this.fpsLastPointer = { x: e.clientX, y: e.clientY };
+
+    const sensitivity = 0.0032;
+    this.fpsYaw -= dx * sensitivity;
+    this.fpsPitch = THREE.MathUtils.clamp(this.fpsPitch - dy * sensitivity, -1.48, 1.48);
+
+    const euler = new THREE.Euler(this.fpsPitch, this.fpsYaw, 0, 'YXZ');
+    this.camera.quaternion.setFromEuler(euler);
+    this.syncControlsTargetFromCamera();
+  };
+
+  private onWindowPointerUp = () => {
+    this.fpsLooking = false;
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    if (this.cameraNavMode !== 'first-person') return;
+    e.preventDefault();
+    const step = -Math.sign(e.deltaY) * (this.fpsSpeed * 0.16);
+    const forward = new THREE.Vector3();
+    this.camera.getWorldDirection(forward);
+    this.camera.position.addScaledVector(forward, step);
+    this.controls.target.addScaledVector(forward, step);
   };
 
   private onPointerUp = (e: PointerEvent) => {
+    this.fpsLooking = false;
     const dx = e.clientX - this.pointerDownPos.x;
     const dy = e.clientY - this.pointerDownPos.y;
-    if (Math.hypot(dx, dy) > 5) return; // Was dragging orbit/transform
+    if (Math.hypot(dx, dy) > 5) return; // Was dragging orbit/transform/fps look
     if (this.transformControls.dragging) return;
 
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -324,11 +391,19 @@ export class StudioEngine {
     if (e.code === 'Space') {
       e.preventDefault();
       this.setPlaying(!this.playing);
-    } else if (key === 'w' && !e.shiftKey && !this.pressedKeys.has('mouse')) {
+    } else if (key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      this.setCameraNavMode(this.cameraNavMode === 'orbit' ? 'first-person' : 'orbit');
+    } else if (key === '1') {
       this.setTransformMode('translate');
-    } else if (key === 'e' && !e.shiftKey) {
+    } else if (key === '2') {
       this.setTransformMode('rotate');
-    } else if (key === 'r' && !e.shiftKey) {
+    } else if (key === '3') {
+      this.setTransformMode('scale');
+    } else if (key === 'w' && !e.shiftKey && this.cameraNavMode === 'orbit') {
+      this.setTransformMode('translate');
+    } else if (key === 'e' && !e.shiftKey && this.cameraNavMode === 'orbit') {
+      this.setTransformMode('rotate');
+    } else if (key === 'r' && !e.shiftKey && this.cameraNavMode === 'orbit') {
       this.setTransformMode('scale');
     } else if (key === 'escape') {
       this.selectObject(null);
@@ -778,6 +853,52 @@ export class StudioEngine {
     this.emitTelemetry();
   }
 
+  private syncFpsEulerFromCamera(): void {
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ').setFromQuaternion(this.camera.quaternion);
+    this.fpsYaw = euler.y;
+    this.fpsPitch = THREE.MathUtils.clamp(euler.x, -1.48, 1.48);
+  }
+
+  private syncControlsTargetFromCamera(): void {
+    const forward = new THREE.Vector3();
+    this.camera.getWorldDirection(forward);
+    this.controls.target.copy(this.camera.position).addScaledVector(forward, this.fpsTargetDist);
+  }
+
+  public getCameraNavMode(): CameraNavMode {
+    return this.cameraNavMode;
+  }
+
+  public setCameraNavMode(mode: CameraNavMode): void {
+    if (this.cameraNavMode === mode) return;
+    this.cameraNavMode = mode;
+    this.fpsVelocity.set(0, 0, 0);
+    this.fpsLooking = false;
+
+    if (mode === 'first-person') {
+      this.fpsTargetDist = Math.max(1.0, this.camera.position.distanceTo(this.controls.target));
+      this.controls.enabled = false;
+      this.camera.lookAt(this.controls.target);
+      this.syncFpsEulerFromCamera();
+      this.syncControlsTargetFromCamera();
+    } else {
+      this.syncControlsTargetFromCamera();
+      this.controls.enabled = true;
+      this.controls.update();
+    }
+
+    this.callbacks.onCameraNavModeChanged?.(mode);
+    this.emitTelemetry();
+  }
+
+  public getFpsSpeed(): number {
+    return this.fpsSpeed;
+  }
+
+  public setFpsSpeed(speed: number): void {
+    this.fpsSpeed = THREE.MathUtils.clamp(speed, 0.5, 20);
+  }
+
   public setCamera(
     position: [number, number, number],
     target: [number, number, number],
@@ -785,11 +906,16 @@ export class StudioEngine {
   ): void {
     this.camera.position.set(...position);
     this.controls.target.set(...target);
+    this.fpsTargetDist = Math.max(1.0, this.camera.position.distanceTo(this.controls.target));
     if (typeof fov === 'number') {
       this.camera.fov = THREE.MathUtils.clamp(fov, 18, 85);
       this.camera.updateProjectionMatrix();
     }
-    this.controls.update();
+    this.camera.lookAt(this.controls.target);
+    this.syncFpsEulerFromCamera();
+    if (this.cameraNavMode === 'orbit') {
+      this.controls.update();
+    }
     this.emitTelemetry();
   }
 
@@ -1245,10 +1371,36 @@ export class StudioEngine {
   }
 
   private handleFlyControls(dt: number): void {
-    const moveSpeed = 4.5 * dt;
     const forward = new THREE.Vector3();
     this.camera.getWorldDirection(forward);
     const right = new THREE.Vector3().crossVectors(forward, this.camera.up).normalize();
+
+    if (this.cameraNavMode === 'first-person') {
+      const moveDir = new THREE.Vector3();
+      if (this.pressedKeys.has('w') || this.pressedKeys.has('arrowup')) moveDir.add(forward);
+      if (this.pressedKeys.has('s') || this.pressedKeys.has('arrowdown')) moveDir.sub(forward);
+      if (this.pressedKeys.has('d') || this.pressedKeys.has('arrowright')) moveDir.add(right);
+      if (this.pressedKeys.has('a') || this.pressedKeys.has('arrowleft')) moveDir.sub(right);
+      if (this.pressedKeys.has('e') || this.pressedKeys.has('pageup')) moveDir.y += 1;
+      if (this.pressedKeys.has('q') || this.pressedKeys.has('pagedown')) moveDir.y -= 1;
+
+      if (moveDir.lengthSq() > 0) {
+        moveDir.normalize();
+      }
+
+      const mult = this.pressedKeys.has('shift') ? 2.4 : this.pressedKeys.has('alt') ? 0.35 : 1.0;
+      const targetVel = moveDir.multiplyScalar(this.fpsSpeed * mult);
+      this.fpsVelocity.lerp(targetVel, Math.min(1, dt * 12));
+
+      if (this.fpsVelocity.lengthSq() > 1e-6) {
+        this.camera.position.addScaledVector(this.fpsVelocity, dt);
+        this.controls.target.addScaledVector(this.fpsVelocity, dt);
+      }
+      return;
+    }
+
+    // Orbit mode subtle fly fallback (Shift+W/E, A/S/D/Q)
+    const moveSpeed = 4.5 * dt;
     const delta = new THREE.Vector3();
 
     if (this.pressedKeys.has('w') && this.pressedKeys.has('shift')) delta.addScaledVector(forward, moveSpeed);
@@ -1272,7 +1424,9 @@ export class StudioEngine {
       this.lastTimestamp = now;
 
       this.handleFlyControls(dt);
-      this.controls.update();
+      if (this.cameraNavMode === 'orbit') {
+        this.controls.update();
+      }
 
       if (this.playing) {
         const nextT = (this.normalizedTime + (dt * this.playbackSpeed) / this.durationSec) % 1;
@@ -1416,8 +1570,13 @@ export class StudioEngine {
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.onPointerDown);
     dom.removeEventListener('pointerup', this.onPointerUp);
+    dom.removeEventListener('wheel', this.onWheel);
+    dom.removeEventListener('contextmenu', this.onContextMenu);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onWindowPointerUp);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
     this.transformControls.dispose();
     this.controls.dispose();
     this.renderer.dispose();
