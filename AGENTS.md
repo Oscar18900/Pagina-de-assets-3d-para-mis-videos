@@ -3,7 +3,7 @@
 > **Ámbito de este archivo:** Estas reglas aplican a **agentes de programación locales** con acceso al repositorio, terminal, servidor MCP y Git (Antigravity, Cursor, Claude Code).
 > Para asistentes de **chat web externos** (Gemini Web, ChatGPT web, etc., sin acceso local), usa [`STUDIO_CONTEXT.md`](STUDIO_CONTEXT.md).
 
-Este repositorio es un **Estudio Local de Assets y Animaciones 3D Low-Poly** diseñado para producir clips y modelos listos para **After Effects 2024+** (`.glb` animado, Secuencia PNG Alpha `.zip`, MP4/WebM) y **Blender**.
+Este repositorio es un **Estudio Local de Assets y Animaciones 3D Low-Poly multipropósito** para producir todo tipo de clips y modelos (personajes, vehículos, arquitectura, sci-fi, props, escenarios, criaturas) listos para **After Effects 2024+** (`.glb` animado, Secuencia PNG Alpha `.zip`, MP4/WebM) y **Blender**.
 
 ---
 
@@ -15,7 +15,7 @@ Este repositorio es un **Estudio Local de Assets y Animaciones 3D Low-Poly** dis
   - Construye los pivotes del `rig` con `rotation = (0, 0, 0)` y extremidades colgando hacia `-Y`.
   - Partes orientadas a `+Z` (cabeza, mandíbula): `rotation.x > 0` baja hacia `-Y`, `rotation.x < 0` sube hacia `+Y`.
   - Extremidades colgando hacia `-Y` (patas, brazos): `rotation.x < 0` balancea adelante (`+Z`), `rotation.x > 0` balancea atrás (`-Z`).
-- **Estética Low-Poly:** Todo material estándar debe usar **`flatShading: true`** para mantener las facetas nítidas.
+- **Estética y Calidad Low-Poly:** Todo material estándar debe usar **`flatShading: true`**. Aplica el **Estándar de Esculpido Low-Poly** de [`STUDIO_CONTEXT.md`](STUDIO_CONTEXT.md): paleta rica (5–10 materiales con `roughness`/`metalness` variados), volúmenes esculpidos/ahusados (no cajas crudas), tapas de unión en articulaciones y detalles secundarios en silueta.
 - **Soporte obligatorio de `detailLevel`:** Todos los modelos y escenarios reciben `{ detailLevel: 'ultra-low' | 'low' | 'medium' }` y deben ajustar segmentos/subdivisiones/detalles de forma visible y cuantificable en conteo de triángulos.
 - **Separación estricta `worldGroup` vs `fxGroup`:**
   - `worldGroup`: Únicamente geometría sólida exportable a `.glb` (terreno, árboles, rocas, personajes, props).

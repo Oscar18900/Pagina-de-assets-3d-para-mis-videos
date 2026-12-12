@@ -1,15 +1,16 @@
 # STUDIO_CONTEXT.md — Guía Completa para Chats Web (Gemini Web, ChatGPT, Claude)
 
-> **Ámbito de este archivo:** Este documento está diseñado exclusivamente para **asistentes de chat web externos** (sin acceso a terminal, `npm run build`, MCP ni Git). Tu único trabajo es generar **código TypeScript limpio, completo y listo para copiar/pegar** en el proyecto.
+> **Ámbito de este archivo:** Este documento está diseñado para **asistentes de chat web externos** (sin acceso a terminal, `npm run build`, MCP ni Git). Tu único trabajo es generar **código TypeScript limpio, completo y listo para copiar/pegar** en el proyecto.
+> **Propósito del Estudio:** Este es un **Estudio 3D Low-Poly multipropósito** para **cualquier tipo de asset y temática** (personajes humanoides, vehículos, naves/sci-fi, arquitectura, props, armas, objetos cotidianos, entornos, flora o criaturas). **Nunca asumas una temática específica** (ni prehistórica ni ninguna otra) a menos que el usuario la pida explícitamente.
 
 ---
 
 ## 1. Regla de Entregables (Qué archivos debes entregar)
 Antes de responder, identifica qué pidió el usuario y aplica esta regla estricta:
 
-1. **Si pide un personaje, criatura, vehículo o prop nuevo (sin animación específica):**
+1. **Si pide un personaje, vehículo, edificio, prop u objeto nuevo (sin animación específica):**
    - Entrega **1 archivo completo**: `src/assets/models/<nombre>.ts`.
-2. **Si pide una animación para un animal/personaje NUEVO y el usuario NO pegó el código `.ts` del modelo:**
+2. **Si pide una animación para un sujeto/objeto NUEVO y el usuario NO pegó el código `.ts` del modelo:**
    - **Obligatorio entregar 2 archivos completos juntos**:
      1. `src/assets/models/<nombre>.ts` (el modelo con su `rig`)
      2. `src/assets/animations/<nombreAnim>.ts` (la animación usando exactamente los mismos `id` y claves de `rig`)
@@ -20,60 +21,71 @@ Antes de responder, identifica qué pidió el usuario y aplica esta regla estric
 4. **Si pide un escenario nuevo:**
    - Entrega `src/assets/scenes/<nombreEscena>.ts` (y, si usa modelos nuevos que no fueron pegados, entrega también sus archivos `src/assets/models/<nombre>.ts`).
 
-Al inicio de cada bloque de código indica siempre la ruta exacta donde el usuario debe guardarlo (ej. `// Guardar en: src/assets/models/lobo.ts`). Vite usa `import.meta.glob` y auto-descubre los archivos sin tocar el motor.
+Al inicio de cada bloque de código indica siempre la ruta exacta donde el usuario debe guardarlo (ej. `// Guardar en: src/assets/models/dronCarga.ts`). Vite usa `import.meta.glob` y auto-descubre los archivos sin tocar el motor.
 
 ---
 
-## 2. Tabla Fija de Nombres de Huesos (`rig`)
-Usa estos nombres estándar en `rig: Record<string, THREE.Object3D>` para que el **Dope Sheet (Keyframes)** del estudio muestre etiquetas en español automáticamente y las animaciones sean compatibles entre cuadrúpedos:
+## 2. Estándar de Calidad Visual y Esculpido Low-Poly (MUY IMPORTANTE)
+**Evita el "programmer art" cuadrado o simplista.** No entregues bloques rectangulares (`BoxGeometry` sin esculpir) ni cilindros rectos unidos con 2 colores planos. Cada modelo debe lucir como un **asset profesional facetado de estudio** siguiendo estas técnicas:
 
-### Cuadrúpedo Estándar
-| Clave en `rig` | Parte anatómica | Obligatorio |
-|---|---|---|
-| `root` | Grupo raíz (`group`) en `(0, 0, 0)` | Sí |
-| `bodyPivot` | Torso / centro de masa | Sí |
-| `pelvisPivot` | Cadera / cuartos traseros | Recomendado |
-| `neckPivot` | Cuello | Recomendado |
-| `headPivot` | Cabeza | Sí |
-| `jawPivot` | Mandíbula inferior | Si abre boca |
-| `ear_L`, `ear_R` | Orejas izquierda y derecha | Opcional |
-| `tailSeg_0`, `tailSeg_1`, ... | Segmentos encadenados de cola | Opcional |
-| `frontShoulder_L`, `frontShoulder_R` | Hombro delantero Izq / Der | Sí (4 patas) |
-| `frontElbow_L`, `frontElbow_R` | Codo delantero Izq / Der | Sí (4 patas) |
-| `frontPaw_L`, `frontPaw_R` | Garra / pezuña delantera Izq / Der | Opcional |
-| `rearHip_L`, `rearHip_R` | Cadera trasera Izq / Der | Sí (4 patas) |
-| `rearKnee_L`, `rearKnee_R` | Rodilla trasera Izq / Der | Sí (4 patas) |
-| `rearHock_L`, `rearHock_R` | Tobillo / corvejón trasero (si es 3 seg.) | Opcional |
-| `rearPaw_L`, `rearPaw_R` | Pata trasera Izq / Der | Opcional |
-
-### Bípedos / Props / Vehículos
-- **Bípedos:** `root`, `pelvisPivot`, `bodyPivot`, `neckPivot`, `headPivot`, `armShoulder_L/R`, `armElbow_L/R`, `hip_L/R`, `knee_L/R`, `foot_L/R`.
-- **Props / Árboles / Vehículos:** `root`, `trunk`, `canopyPivot`, `wheel_FL/FR/RL/RR`, `turretPivot`, etc. Devuelve solo los pivotes reales animables.
+1. **Paleta rica y materiales diferenciados (5 a 10 materiales):**
+   - Usa tono principal, variantes más oscuras/claras para profundidad, detalles de acento y contraste.
+   - Varía `roughness` y `metalness` según la superficie (mate `0.80–0.92` para tela/piel/piedra/madera; semibrillante o metálico `0.15–0.40` / `metalness: 0.2–0.85` para metal, vidrio, visores, dientes, faros o pantallas).
+   - Usa `emissive` + `emissiveIntensity` sutil en ojos, luces, faros, reactores o pantallas cuando aplique.
+   - Todo `MeshStandardMaterial` debe conservar **`flatShading: true`**.
+2. **Volúmenes esculpidos y ahusados (no cajas crudas):**
+   - Esculpe siluetas usando `DodecahedronGeometry` / `OctahedronGeometry` con escalado no uniforme (`.scale(x, y, z)`), `CylinderGeometry(rTop, rBot, len, segs)` ahusado (con extremos de distinto radio), `ConeGeometry`, `TubeGeometry` o deformación directa de vértices (`pos.setXYZ(...)` + `geo.computeVertexNormals()`).
+   - Para vehículos, arquitectura o props mecánicos: agrega biseles, guardafangos, marcos, molduras, antenas, remaches, alerones o paneles en capas (evita un solo cubo liso).
+3. **Uniones limpias en articulaciones (Joint Caps / Bisagras):**
+   - Coloca piezas de unión (cápsulas, dodecaedros o cilindros/ejes) en hombros, codos, rodillas, tobillos, ejes de ruedas o bisagras mecánicas para que al animar las extremidades **nunca queden huecos ni parezcan palos desconectados**.
+4. **Detalles secundarios de silueta:**
+   - Añade al menos 4–6 detalles de segundo nivel que rompan la silueta básica (ej. en personajes: cejas/visor, hombreras/omóplatos, dedos/garras, cinturón/mochila; en vehículos/sci-fi: faros, escapes, cristales, alerón, suspensión; en entornos/arquitectura: marcos, tejas/vigas, grietas, musgo/nieve).
+5. **Presupuesto orientativo de triángulos según `detailLevel`:**
+   - `'ultra-low'`: ~300 – 1,200 triángulos (geometría ligera y silueta clara).
+   - `'low'`: ~1,000 – 3,000 triángulos (equilibrio óptimo).
+   - `'medium'`: ~2,500 – 6,000+ triángulos (máximo detalle facetado, subdivisiones extra, garras/paneles/accesorios adicionales).
 
 ---
 
-## 3. Convención de Pose de Reposo, Ejes y Signos (Three.js Mano Derecha)
-- **Orientación frontal:** Todo personaje, vehículo o prop mira hacia **`+Z`**.
-- **Lados del personaje:** **`+X`** es la **izquierda (`_L`)** del personaje; **`-X`** es su **derecha (`_R`)**.
-- **Piso y unidades:** **`1 unidad = 1 metro`**. La base o patas deben descansar exactamente sobre **`Y = 0`** (sin hundirse ni flotar).
-- **Pose de reposo en `0`:** Construye todos los pivotes del `rig` con `rotation.set(0, 0, 0)` en reposo. Las patas deben colgar verticalmente hacia **`-Y`** desde su pivote superior, de modo que:
-  `alturaPivoteSuperiorY = upperLen + lowerLen + pawHeight` garantice que las patas toquen `Y = 0`.
+## 3. Tabla Fija de Nombres de Huesos (`rig`)
+Usa estos nombres estándar en `rig: Record<string, THREE.Object3D>` para que el **Dope Sheet (Keyframes)** del estudio muestre etiquetas claras y las animaciones sean reutilizables:
+
+### Humanoides / Bípedos
+- `root`, `pelvisPivot`, `bodyPivot`, `neckPivot`, `headPivot`, `jawPivot`, `armShoulder_L/R`, `armElbow_L/R`, `hand_L/R`, `hip_L/R`, `knee_L/R`, `foot_L/R`
+
+### Vehículos / Mechs / Naves
+- `root`, `chassisPivot` (o `bodyPivot`), `turretPivot`, `barrelPivot`, `cabinPivot`, `wheel_FL`, `wheel_FR`, `wheel_RL`, `wheel_RR`, `wing_L/R`, `thruster_L/R`
+
+### Props / Arquitectura / Naturaleza
+- `root`, `bodyPivot` (o pivote descriptivo como `doorPivot`, `lidPivot`, `canopyPivot`, `rotorPivot`, `trunk`). Devuelve solo los pivotes reales animables.
+
+### Cuadrúpedos / Criaturas
+- `root`, `bodyPivot`, `pelvisPivot`, `neckPivot`, `headPivot`, `jawPivot`, `ear_L`, `ear_R`, `tailSeg_0..N`, `frontShoulder_L/R`, `frontElbow_L/R`, `frontPaw_L/R`, `rearHip_L/R`, `rearKnee_L/R`, `rearHock_L/R`, `rearPaw_L/R`
+
+---
+
+## 4. Convención de Pose de Reposo, Ejes y Signos (Three.js Mano Derecha)
+- **Orientación frontal:** Todo personaje, vehículo o prop direccional mira hacia **`+Z`**.
+- **Lados del modelo:** **`+X`** es la **izquierda (`_L`)** del modelo; **`-X`** es su **derecha (`_R`)**.
+- **Piso y unidades:** **`1 unidad = 1 metro`**. La base, ruedas o patas deben descansar exactamente sobre **`Y = 0`** (sin hundirse ni flotar).
+- **Pose de reposo en `0`:** Construye todos los pivotes del `rig` con `rotation.set(0, 0, 0)` en reposo. Las extremidades cuelgan verticalmente hacia **`-Y`** desde su pivote superior, de modo que:
+  `alturaPivoteSuperiorY = upperLen + lowerLen + footHeight` garantice contacto exacto en `Y = 0`.
 - **Regla de signos de rotación (Three.js mano derecha, verificado):**
-  - **Para partes que apuntan hacia `+Z` (cabeza, hocico, mandíbula, cola horizontal):**
+  - **Para partes orientadas hacia `+Z` (cabeza, hocico, mandíbula, cañón, cola horizontal):**
     - `rotation.x > 0` → inclina hacia **ABAJO (`-Y`)** (baja la cabeza / abre la mandíbula).
     - `rotation.x < 0` → inclina hacia **ARRIBA (`+Y`)** (levanta la cabeza).
     - `rotation.y > 0` → gira hacia la **IZQUIERDA (`+X`)**.
-    - `rotation.z > 0` → ladeado hacia la **DERECHA (`-X`)**.
-  - **Para extremidades que cuelgan hacia `-Y` (patas, brazos):**
-    - `rotation.x < 0` → balancea la pata hacia **ADELANTE (`+Z`)**.
-    - `rotation.x > 0` → balancea la pata hacia **ATRÁS (`-Z`)**.
-    - **Codo delantero felino/canino** (dobla hacia atrás): `elbow.rotation.x > 0` (si el muslo fue adelante con `< 0`, el codo compensa hacia atrás con `> 0`).
-    - **Rodilla trasera** (dobla hacia adelante): `knee.rotation.x < 0` apunta la tibia hacia atrás (`-Z`) o usa `solveTwoBoneIKSagittal` / `solveThreeSegmentHindIK` de `src/assets/utils/ik.ts`.
+    - `rotation.z > 0` → ladea hacia la **DERECHA (`-X`)**.
+  - **Para extremidades que cuelgan hacia `-Y` (patas, piernas, brazos):**
+    - `rotation.x < 0` → balancea hacia **ADELANTE (`+Z`)**.
+    - `rotation.x > 0` → balancea hacia **ATRÁS (`-Z`)**.
+  - **Para ruedas alineadas al eje X (eje lateral):**
+    - `rotation.x > 0` → rueda girando hacia **ADELANTE (`+Z`)** (la parte superior avanza hacia `+Z`).
 
 ---
 
-## 4. Tipos TypeScript Reales del Estudio (`src/assets/types.ts`)
-Copia estas importaciones exactamente desde `../types` (en `models/`, `animations/`, `scenes/`):
+## 5. Tipos TypeScript Reales del Estudio (`src/assets/types.ts`)
+Copia estas importaciones desde `../types` (en `models/`, `animations/`, `scenes/`):
 
 ```ts
 import type * as THREE from 'three';
@@ -181,7 +193,7 @@ export interface SceneAssetDefinition {
 }
 ```
 
-### Helpers de IK disponibles en `../utils/ik` (opcional)
+### Helpers de IK opcionales en `../utils/ik`
 ```ts
 solveTwoBoneIKSagittal(upperJoint, lowerJoint, pawJoint, rootSpaceTarget, upperLen, lowerLen, bendDirection /* 1 | -1 */)
 solveThreeSegmentHindIK(hipJoint, kneeJoint, hockJoint, pawJoint, rootSpaceTarget, femurLen, tibiaLen, metatarsusLen, crouchFactor)
@@ -189,240 +201,177 @@ solveThreeSegmentHindIK(hipJoint, kneeJoint, hockJoint, pawJoint, rootSpaceTarge
 
 ---
 
-## 5. Ejemplo Completo Funcional (Cuadrúpedo Mínimo en `Y = 0` + Animación)
+## 6. Referencia Técnica Mínima de Estructura (Rig, `Y = 0`, `+Z` y Contratos)
+> **Nota importante:** El siguiente código es únicamente un **esqueleto técnico mínimo** para ilustrar cómo conectar pivotes, alturas exactas en `Y = 0`, signos de rotación y `export default`. **NO es el techo de calidad visual**: en tus entregas reales aplica siempre el **Estándar de Calidad Visual y Esculpido (Sección 2)** con 5–10 materiales, geometrías ahusadas/esculpidas, tapas de articulación y detalles secundarios acordes a la temática pedida.
 
-### Modelo: `src/assets/models/miniLobo.ts`
+### Modelo mínimo de referencia (`src/assets/models/botExplorador.ts`)
 ```ts
-// Guardar en: src/assets/models/miniLobo.ts
+// Guardar en: src/assets/models/botExplorador.ts
 import * as THREE from 'three';
 import type { DetailLevel, ModelAssetDefinition, ModelBuildOptions, ModelBuildResult } from '../types';
 
 function getSegs(detailLevel: DetailLevel): number {
-  return detailLevel === 'ultra-low' ? 5 : detailLevel === 'low' ? 7 : 10;
+  return detailLevel === 'ultra-low' ? 5 : detailLevel === 'low' ? 8 : 12;
 }
 
-export function buildMiniLobo({ detailLevel }: ModelBuildOptions): ModelBuildResult {
+export function buildBotExplorador({ detailLevel }: ModelBuildOptions): ModelBuildResult {
   const segs = getSegs(detailLevel);
   const root = new THREE.Group();
-  root.name = 'mini-lobo';
+  root.name = 'bot-explorador';
 
-  const furMat = new THREE.MeshStandardMaterial({ color: 0x6c757d, roughness: 0.85, flatShading: true });
-  const bellyMat = new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.9, flatShading: true });
+  const armorMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.45, metalness: 0.35, flatShading: true });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.65, flatShading: true });
+  const visorMat = new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.15, emissive: 0x06b6d4, emissiveIntensity: 0.7, flatShading: true });
 
-  // Alturas exactas para que las patas descansen en Y = 0 en reposo
-  const upperLen = 0.28;
-  const lowerLen = 0.26;
-  const pawH = 0.05;
-  const bodyY = upperLen + lowerLen + pawH; // 0.59m
+  // Altura exacta para que los pies descansen sobre Y = 0
+  const upperLen = 0.36;
+  const lowerLen = 0.34;
+  const footH = 0.08;
+  const pelvisY = upperLen + lowerLen + footH; // 0.78m
+
+  const pelvisPivot = new THREE.Group();
+  pelvisPivot.name = 'pelvisPivot';
+  pelvisPivot.position.set(0, pelvisY, 0);
+  root.add(pelvisPivot);
 
   const bodyPivot = new THREE.Group();
   bodyPivot.name = 'bodyPivot';
-  bodyPivot.position.set(0, bodyY, 0);
-  root.add(bodyPivot);
+  bodyPivot.position.set(0, 0.12, 0);
+  pelvisPivot.add(bodyPivot);
 
-  const torsoGeo = new THREE.CylinderGeometry(0.18, 0.16, 0.72, segs);
-  torsoGeo.rotateX(Math.PI / 2);
-  const torso = new THREE.Mesh(torsoGeo, furMat);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.46, segs), armorMat);
+  torso.position.y = 0.22;
   torso.castShadow = true;
-  torso.receiveShadow = true;
   bodyPivot.add(torso);
-
-  // Cuello y cabeza (+Z adelante)
-  const neckPivot = new THREE.Group();
-  neckPivot.name = 'neckPivot';
-  neckPivot.position.set(0, 0.08, 0.34);
-  bodyPivot.add(neckPivot);
-
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.22, segs), furMat);
-  neck.position.set(0, 0.09, 0.04);
-  neck.rotation.x = 0.4; // inclina el cuello hacia adelante (+Z)
-  neck.castShadow = true;
-  neckPivot.add(neck);
 
   const headPivot = new THREE.Group();
   headPivot.name = 'headPivot';
-  headPivot.position.set(0, 0.19, 0.08);
-  neckPivot.add(headPivot);
+  headPivot.position.set(0, 0.52, 0);
+  bodyPivot.add(headPivot);
 
-  const skull = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.14, detailLevel === 'medium' ? 1 : 0),
-    furMat
-  );
-  skull.position.set(0, 0.02, 0.05);
-  skull.castShadow = true;
-  headPivot.add(skull);
+  const helmet = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, detailLevel === 'medium' ? 1 : 0), armorMat);
+  helmet.position.y = 0.12;
+  helmet.castShadow = true;
+  headPivot.add(helmet);
 
-  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.16), bellyMat);
-  snout.position.set(0, -0.01, 0.19);
-  headPivot.add(snout);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.08), visorMat);
+  visor.position.set(0, 0.13, 0.14); // +Z = frente
+  headPivot.add(visor);
 
-  const jawPivot = new THREE.Group();
-  jawPivot.name = 'jawPivot';
-  jawPivot.position.set(0, -0.05, 0.09);
-  headPivot.add(jawPivot);
+  const makeLeg = (x: number, side: 'L' | 'R') => {
+    const hip = new THREE.Group();
+    hip.name = `hip_${side}`;
+    hip.position.set(x, 0, 0);
+    pelvisPivot.add(hip);
 
-  const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.14), bellyMat);
-  jaw.position.set(0, -0.01, 0.07);
-  jawPivot.add(jaw);
+    const jointCap = new THREE.Mesh(new THREE.DodecahedronGeometry(0.08, 0), darkMetalMat);
+    hip.add(jointCap);
 
-  // Cola de 2 segmentos hacia -Z
-  const tailSeg_0 = new THREE.Group();
-  tailSeg_0.name = 'tailSeg_0';
-  tailSeg_0.position.set(0, 0.06, -0.36);
-  const t0Mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.2, segs), furMat);
-  t0Mesh.rotation.x = Math.PI / 2;
-  t0Mesh.position.z = -0.1;
-  tailSeg_0.add(t0Mesh);
-  bodyPivot.add(tailSeg_0);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.058, upperLen, segs), armorMat);
+    thigh.position.y = -upperLen / 2;
+    thigh.castShadow = true;
+    hip.add(thigh);
 
-  const tailSeg_1 = new THREE.Group();
-  tailSeg_1.name = 'tailSeg_1';
-  tailSeg_1.position.set(0, 0, -0.2);
-  const t1Mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.015, 0.18, segs), bellyMat);
-  t1Mesh.rotation.x = Math.PI / 2;
-  t1Mesh.position.z = -0.09;
-  tailSeg_1.add(t1Mesh);
-  tailSeg_0.add(tailSeg_1);
+    const knee = new THREE.Group();
+    knee.name = `knee_${side}`;
+    knee.position.set(0, -upperLen, 0);
+    hip.add(knee);
 
-  // Constructor de pata de 2 segmentos que llega exactamente a Y = 0
-  const makeLeg = (x: number, z: number, prefix: string, side: 'L' | 'R') => {
-    const upper = new THREE.Group();
-    upper.name = `${prefix === 'front' ? 'frontShoulder' : 'rearHip'}_${side}`;
-    upper.position.set(x, 0, z);
-    bodyPivot.add(upper);
+    const kneeCap = new THREE.Mesh(new THREE.DodecahedronGeometry(0.06, 0), darkMetalMat);
+    knee.add(kneeCap);
 
-    const uMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, upperLen, segs), furMat);
-    uMesh.position.y = -upperLen / 2;
-    uMesh.castShadow = true;
-    upper.add(uMesh);
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, lowerLen, segs), darkMetalMat);
+    shin.position.y = -lowerLen / 2;
+    shin.castShadow = true;
+    knee.add(shin);
 
-    const lower = new THREE.Group();
-    lower.name = `${prefix === 'front' ? 'frontElbow' : 'rearKnee'}_${side}`;
-    lower.position.set(0, -upperLen, 0);
-    upper.add(lower);
+    const foot = new THREE.Group();
+    foot.name = `foot_${side}`;
+    foot.position.set(0, -lowerLen, 0);
+    knee.add(foot);
 
-    const lMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, lowerLen, segs), furMat);
-    lMesh.position.y = -lowerLen / 2;
-    lMesh.castShadow = true;
-    lower.add(lMesh);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.12, footH, 0.2), armorMat);
+    boot.position.set(0, -footH / 2, 0.04);
+    boot.castShadow = true;
+    foot.add(boot);
 
-    const paw = new THREE.Group();
-    paw.name = `${prefix}Paw_${side}`;
-    paw.position.set(0, -lowerLen, 0);
-    lower.add(paw);
-
-    const pMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, pawH, 0.11), bellyMat);
-    pMesh.position.set(0, -pawH / 2, 0.02);
-    pMesh.castShadow = true;
-    paw.add(pMesh);
-
-    return { upper, lower, paw };
+    return { hip, knee, foot };
   };
 
-  const fl = makeLeg(0.14, 0.24, 'front', 'L');
-  const fr = makeLeg(-0.14, 0.24, 'front', 'R');
-  const rl = makeLeg(0.14, -0.24, 'rear', 'L');
-  const rr = makeLeg(-0.14, -0.24, 'rear', 'R');
+  const legL = makeLeg(0.14, 'L');
+  const legR = makeLeg(-0.14, 'R');
 
   return {
     group: root,
     rig: {
       root,
+      pelvisPivot,
       bodyPivot,
-      neckPivot,
       headPivot,
-      jawPivot,
-      tailSeg_0,
-      tailSeg_1,
-      frontShoulder_L: fl.upper,
-      frontElbow_L: fl.lower,
-      frontPaw_L: fl.paw,
-      frontShoulder_R: fr.upper,
-      frontElbow_R: fr.lower,
-      frontPaw_R: fr.paw,
-      rearHip_L: rl.upper,
-      rearKnee_L: rl.lower,
-      rearPaw_L: rl.paw,
-      rearHip_R: rr.upper,
-      rearKnee_R: rr.lower,
-      rearPaw_R: rr.paw,
+      hip_L: legL.hip,
+      knee_L: legL.knee,
+      foot_L: legL.foot,
+      hip_R: legR.hip,
+      knee_R: legR.knee,
+      foot_R: legR.foot,
     },
     metadata: {
-      id: 'mini-lobo',
-      name: 'Mini Lobo Low-Poly',
-      description: 'Cuadrúpedo de ejemplo con patas de 2 segmentos apoyadas en Y = 0.',
-      tags: ['animal', 'lobo', 'low-poly'],
-      recommendedDurationSec: 1.6,
-      defaultCamera: { position: [2.1, 1.2, 2.3], target: [0, 0.45, 0], fov: 42 },
+      id: 'bot-explorador',
+      name: 'Bot Explorador Low-Poly',
+      description: 'Referencia técnica bípeda con uniones en Y = 0.',
+      recommendedDurationSec: 2.0,
+      defaultCamera: { position: [2.2, 1.4, 2.6], target: [0, 0.85, 0], fov: 42 },
     },
   };
 }
 
-const miniLoboAsset: ModelAssetDefinition = {
-  id: 'mini-lobo',
-  name: 'Mini Lobo Low-Poly',
-  description: 'Cuadrúpedo de ejemplo con patas de 2 segmentos apoyadas en Y = 0.',
-  defaultAnimationId: 'mini-lobo-trot',
-  build: buildMiniLobo,
+const botExploradorAsset: ModelAssetDefinition = {
+  id: 'bot-explorador',
+  name: 'Bot Explorador Low-Poly',
+  description: 'Referencia técnica bípeda con uniones en Y = 0.',
+  defaultAnimationId: 'bot-explorador-walk',
+  build: buildBotExplorador,
 };
-
-export default miniLoboAsset;
+export default botExploradorAsset;
 ```
 
-### Animación: `src/assets/animations/miniLoboTrot.ts`
+### Animación mínima de referencia (`src/assets/animations/botExploradorWalk.ts`)
 ```ts
-// Guardar en: src/assets/animations/miniLoboTrot.ts
+// Guardar en: src/assets/animations/botExploradorWalk.ts
 import type { AnimationAssetDefinition } from '../types';
 
-const miniLoboTrot: AnimationAssetDefinition = {
-  id: 'mini-lobo-trot',
-  name: 'Trote Mini Lobo',
-  description: 'Ciclo suave de trote en el lugar respetando signos Three.js.',
-  targetModelId: 'mini-lobo',
-  defaultDurationSec: 1.6,
+const botExploradorWalk: AnimationAssetDefinition = {
+  id: 'bot-explorador-walk',
+  name: 'Caminata Bot Explorador',
+  description: 'Ciclo de marcha respetando signos de rotación Three.js.',
+  targetModelId: 'bot-explorador',
+  defaultDurationSec: 2.0,
   controls: [
-    { key: 'stride', label: 'Amplitud de Paso', type: 'number', defaultValue: 1, min: 0.3, max: 1.6, step: 0.1 },
+    { key: 'stride', label: 'Amplitud de Paso', type: 'number', defaultValue: 1, min: 0.2, max: 1.5, step: 0.1 },
   ],
   update(rig, normalizedTime, options = {}) {
     const t = ((normalizedTime % 1) + 1) % 1;
     const phase = t * Math.PI * 2;
     const stride = typeof options.stride === 'number' ? options.stride : 1;
 
-    if (rig.bodyPivot) {
-      rig.bodyPivot.position.y = 0.59 + Math.abs(Math.sin(phase)) * 0.03;
+    if (rig.pelvisPivot) {
+      rig.pelvisPivot.position.y = 0.78 + Math.abs(Math.sin(phase)) * 0.035;
     }
     if (rig.headPivot) {
-      rig.headPivot.rotation.x = Math.sin(phase * 2) * 0.06; // +X baja, -X sube
+      rig.headPivot.rotation.x = Math.sin(phase * 2) * 0.05; // >0 mira abajo, <0 mira arriba
     }
-    if (rig.tailSeg_0 && rig.tailSeg_1) {
-      rig.tailSeg_0.rotation.y = Math.sin(phase) * 0.25;
-      rig.tailSeg_1.rotation.y = Math.sin(phase - 0.8) * 0.35;
+    const swing = Math.sin(phase) * 0.45 * stride;
+    if (rig.hip_L && rig.knee_L) {
+      rig.hip_L.rotation.x = -swing; // <0 balancea adelante (+Z)
+      rig.knee_L.rotation.x = Math.max(0, -swing) * 0.6;
     }
-
-    // Trote diagonal: Del.Izq + Tras.Der en fase; Del.Der + Tras.Izq opuestas
-    const swingA = Math.sin(phase) * 0.45 * stride;
-    const swingB = -swingA;
-
-    if (rig.frontShoulder_L && rig.frontElbow_L) {
-      rig.frontShoulder_L.rotation.x = -swingA; // < 0 adelante (+Z), > 0 atrás (-Z)
-      rig.frontElbow_L.rotation.x = Math.max(0, swingA) * 0.65;
-    }
-    if (rig.rearHip_R && rig.rearKnee_R) {
-      rig.rearHip_R.rotation.x = -swingA;
-      rig.rearKnee_R.rotation.x = -Math.max(0, -swingA) * 0.5;
-    }
-    if (rig.frontShoulder_R && rig.frontElbow_R) {
-      rig.frontShoulder_R.rotation.x = -swingB;
-      rig.frontElbow_R.rotation.x = Math.max(0, swingB) * 0.65;
-    }
-    if (rig.rearHip_L && rig.rearKnee_L) {
-      rig.rearHip_L.rotation.x = -swingB;
-      rig.rearKnee_L.rotation.x = -Math.max(0, -swingB) * 0.5;
+    if (rig.hip_R && rig.knee_R) {
+      rig.hip_R.rotation.x = swing;
+      rig.knee_R.rotation.x = Math.max(0, swing) * 0.6;
     }
   },
 };
-
-export default miniLoboTrot;
+export default botExploradorWalk;
 ```
 
 ### Escenario (`src/assets/scenes/<nombre>.ts`)
@@ -446,9 +395,7 @@ const miEscena: SceneAssetDefinition = {
       worldGroup,
       fxGroup,
       objects,
-      update(normalizedTime, options = {}) {
-        // normalizedTime en [0, 1]
-      },
+      update(normalizedTime, options = {}) {},
       metadata: { id: 'mi-escena', name: 'Mi Escena Low-Poly', description: '...', hasFx: false },
     };
   },
@@ -458,23 +405,24 @@ export default miEscena;
 
 ---
 
-## 6. Checklist Obligatoria de Entrega (Verifica antes de responder)
+## 7. Checklist Obligatoria de Entrega (Verifica antes de responder)
 Antes de mostrar el código al usuario, confirma internamente cada punto:
-1. [ ] **Entregables completos:** Si el usuario pidió animar un personaje nuevo y NO pegó su modelo `.ts`, entregué **AMBOS** archivos (`models/<nombre>.ts` + `animations/<anim>.ts`). Si pegó un modelo, usé **solo** sus claves reales de `rig`.
-2. [ ] **IDs coincidentes:** `animation.targetModelId === model.id`, `model.defaultAnimationId === animation.id`, y `metadata.id === definition.id`.
-3. [ ] **Sin nombres repetidos:** Cada `id` y cada `object.name` en el árbol es único.
-4. [ ] **Estética Low-Poly:** Todos los `MeshStandardMaterial` tienen `flatShading: true`.
-5. [ ] **`detailLevel` real:** `'ultra-low' | 'low' | 'medium'` cambia segmentos/geometría de forma cuantificable.
-6. [ ] **Orientación y piso:** Frente hacia `+Z`, base/patas descansando en `Y = 0` en pose de reposo con rotaciones en `0`.
-7. [ ] **Separación FX:** Ningún `THREE.Points` está dentro de `worldGroup` (si hay partículas, van en `fxGroup`).
-8. [ ] **Export default y compilación TS:** Tipos estrictos sin `any`, con `export default` al final de cada archivo.
+1. [ ] **Entregables completos:** Si el usuario pidió animar un sujeto nuevo y NO pegó su modelo `.ts`, entregué **AMBOS** archivos (`models/<nombre>.ts` + `animations/<anim>.ts`). Si pegó un modelo, usé **solo** sus claves reales de `rig`.
+2. [ ] **Calidad visual esculpida (Sección 2):** Paleta rica (5–10 materiales con `roughness`/`metalness` variados), volúmenes ahusados o esculpidos (sin cajas crudas), tapas/bisagras en articulaciones y detalles secundarios en silueta.
+3. [ ] **IDs coincidentes:** `animation.targetModelId === model.id`, `model.defaultAnimationId === animation.id`, y `metadata.id === definition.id`.
+4. [ ] **Sin nombres repetidos:** Cada `id` y cada `object.name` en el árbol es único.
+5. [ ] **Estética Low-Poly:** Todos los `MeshStandardMaterial` tienen `flatShading: true`.
+6. [ ] **`detailLevel` real:** `'ultra-low' | 'low' | 'medium'` cambia subdivisiones y detalles adicionales de forma cuantificable.
+7. [ ] **Orientación y piso:** Frente hacia `+Z`, base/ruedas/patas descansando en `Y = 0` en pose de reposo con rotaciones en `0`.
+8. [ ] **Separación FX y compilación TS:** Ningún `THREE.Points` está dentro de `worldGroup`; tipos estrictos sin `any` y `export default`.
 
 ---
 
-## 7. Prompt Recomendado para Pegar en Gemini Web
+## 8. Prompt Recomendado para Pegar en Gemini Web
 ```text
-Actúa como desarrollador Three.js + TypeScript para mi Estudio Local 3D Low-Poly.
-Usa exclusivamente las reglas, tabla de huesos, signos de rotación y tipos de STUDIO_CONTEXT.md (pegado arriba).
+Actúa como artista técnico y desarrollador Three.js + TypeScript para mi Estudio 3D Low-Poly multipropósito.
+Usa exclusivamente las reglas, estándar de esculpido (Sección 2), tabla de huesos, signos de rotación y tipos de STUDIO_CONTEXT.md (pegado arriba).
+Prioriza acabados esculpidos con múltiples materiales, biseles/ahusados, tapas en articulaciones y detalles secundarios de silueta (nada de bloques simples).
 Indica en la primera línea de cada bloque la ruta exacta del archivo (`src/assets/models/...`, `src/assets/animations/...` o `src/assets/scenes/...`).
 No ejecutes comandos ni menciones Git/MCP; entrega el código `.ts` completo y validado contra la Checklist de Entrega.
 ```
