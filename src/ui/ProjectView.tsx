@@ -15,7 +15,7 @@ interface ProjectViewProps {
   onBack: () => void;
   onOpenInStudio: (target: { kind: AssetKind; id: string; sceneStateId?: string }) => void;
   onLinkAsset: (asset: ProjectAssetLink) => Promise<void>;
-  onUnlinkAsset: (assetId: string, type: AssetKind) => Promise<void>;
+  onUnlinkAsset: (assetId: string, type: AssetKind, sceneStateId?: string) => Promise<void>;
   onCreateCustomScene: (name: string, baseSceneId: string, notes: string) => Promise<void>;
 }
 
@@ -40,6 +40,7 @@ interface LibraryItem {
   name: string;
   description: string;
   source: string | null;
+  sceneStateId?: string;
 }
 
 function isRegisteredInCode(asset: ProjectAssetLink): boolean {
@@ -109,11 +110,13 @@ export function ProjectView({
   );
 
   const library = useMemo(() => {
-    const existing = new Set(project.assets.map((a) => `${a.type}:${a.id}`));
+    const keyOf = (a: { type: AssetKind; id: string; sceneStateId?: string }) =>
+      `${a.type}:${a.id}:${a.sceneStateId ?? ''}`;
+    const existing = new Set(project.assets.map(keyOf));
     const items: LibraryItem[] = [];
     const push = (item: LibraryItem) => {
-      const key = `${item.type}:${item.id}`;
-      if (existing.has(key) || items.some((it) => `${it.type}:${it.id}` === key)) return;
+      const key = keyOf(item);
+      if (existing.has(key) || items.some((it) => keyOf(it) === key)) return;
       items.push(item);
     };
     manifest.models.forEach((m) => push({ ...m, type: 'model', source: null }));
@@ -123,7 +126,14 @@ export function ProjectView({
     for (const other of allProjects) {
       if (other.id === project.id) continue;
       for (const a of other.assets) {
-        push({ id: a.id, type: a.type, name: a.name, description: a.notes ?? '', source: other.name });
+        push({
+          id: a.id,
+          type: a.type,
+          name: a.name,
+          description: a.notes ?? '',
+          source: other.name,
+          sceneStateId: a.sceneStateId,
+        });
       }
     }
     return items;
@@ -220,7 +230,7 @@ export function ProjectView({
 
                   <button
                     type="button"
-                    onClick={() => void onUnlinkAsset(asset.id, asset.type)}
+                    onClick={() => void onUnlinkAsset(asset.id, asset.type, asset.sceneStateId)}
                     className="absolute top-1.5 right-1.5 rounded bg-neutral-950/80 p-1 text-neutral-400 hover:text-red-400 opacity-0 group-hover:opacity-100 transition cursor-pointer"
                     title="Quitar del proyecto (no borra el archivo)"
                   >
@@ -302,11 +312,17 @@ export function ProjectView({
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                       {visibleLibrary.map((item) => (
                         <button
-                          key={`${item.type}:${item.id}`}
+                          key={`${item.type}:${item.id}:${item.sceneStateId ?? ''}`}
                           type="button"
                           title={item.description}
                           onClick={() =>
-                            void onLinkAsset({ id: item.id, type: item.type, name: item.name, notes: item.description })
+                            void onLinkAsset({
+                              id: item.id,
+                              type: item.type,
+                              name: item.name,
+                              notes: item.description,
+                              sceneStateId: item.sceneStateId,
+                            })
                           }
                           className="group text-left cursor-pointer"
                         >

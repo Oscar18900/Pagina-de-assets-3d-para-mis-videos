@@ -104,20 +104,33 @@ export default function App() {
     const now = new Date().toISOString();
     const next = projects.map((p) => {
       if (p.id !== projectId) return p;
-      if (p.assets.some((a) => a.id === asset.id && a.type === asset.type)) return p;
+      // Un escenario editado comparte id con su base: se distingue por sceneStateId.
+      if (
+        p.assets.some(
+          (a) => a.id === asset.id && a.type === asset.type && a.sceneStateId === asset.sceneStateId
+        )
+      )
+        return p;
       return { ...p, updatedAt: now, assets: [...p.assets, asset] };
     });
     await persistProjects(next);
   };
 
-  const handleUnlinkAsset = async (projectId: string, assetId: string, type: AssetKind) => {
+  const handleUnlinkAsset = async (
+    projectId: string,
+    assetId: string,
+    type: AssetKind,
+    sceneStateId?: string
+  ) => {
     const now = new Date().toISOString();
     const next = projects.map((p) => {
       if (p.id !== projectId) return p;
       return {
         ...p,
         updatedAt: now,
-        assets: p.assets.filter((a) => !(a.id === assetId && a.type === type)),
+        assets: p.assets.filter(
+          (a) => !(a.id === assetId && a.type === type && a.sceneStateId === sceneStateId)
+        ),
       };
     });
     await persistProjects(next);
@@ -196,7 +209,9 @@ export default function App() {
           })
         }
         onLinkAsset={(asset) => handleLinkAsset(activeProject.id, asset)}
-        onUnlinkAsset={(assetId, type) => handleUnlinkAsset(activeProject.id, assetId, type)}
+        onUnlinkAsset={(assetId, type, sceneStateId) =>
+          handleUnlinkAsset(activeProject.id, assetId, type, sceneStateId)
+        }
         onCreateCustomScene={(name, baseSceneId, notes) =>
           handleCreateCustomScene(activeProject.id, name, baseSceneId, notes)
         }
