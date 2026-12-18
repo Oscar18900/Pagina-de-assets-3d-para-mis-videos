@@ -1,16 +1,5 @@
 import { useMemo, useState } from 'react';
-import {
-  ArrowLeft,
-  Box,
-  Film,
-  Layers,
-  Link2,
-  Play,
-  Plus,
-  Sparkles,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { ArrowLeft, Plus, Search, X } from 'lucide-react';
 import {
   getAnimationById,
   getGlobalLibraryManifest,
@@ -36,6 +25,59 @@ const KIND_LABELS: Record<AssetKind, string> = {
   scene: 'Escenario',
 };
 
+type Filter = 'all' | AssetKind;
+
+const TABS: Array<{ key: Filter; label: string }> = [
+  { key: 'all', label: 'Todo' },
+  { key: 'model', label: 'Modelos' },
+  { key: 'animation', label: 'Animaciones' },
+  { key: 'scene', label: 'Escenarios' },
+];
+
+interface LibraryItem {
+  id: string;
+  type: AssetKind;
+  name: string;
+  description: string;
+  source: string | null;
+}
+
+function isRegisteredInCode(asset: ProjectAssetLink): boolean {
+  if (asset.type === 'model') return Boolean(getModelById(asset.id));
+  if (asset.type === 'animation') return Boolean(getAnimationById(asset.id));
+  return Boolean(getSceneById(asset.id));
+}
+
+function TabBar({
+  value,
+  onChange,
+  counts,
+}: {
+  value: Filter;
+  onChange: (f: Filter) => void;
+  counts?: Record<Filter, number>;
+}) {
+  return (
+    <div className="flex items-center gap-5 border-b border-neutral-800">
+      {TABS.map((tab) => (
+        <button
+          key={tab.key}
+          type="button"
+          onClick={() => onChange(tab.key)}
+          className={`-mb-px border-b-2 pb-2 text-sm cursor-pointer transition ${
+            value === tab.key
+              ? 'border-amber-500 text-neutral-100'
+              : 'border-transparent text-neutral-500 hover:text-neutral-300'
+          }`}
+        >
+          {tab.label}
+          {counts && <span className="ml-1.5 text-neutral-600">{counts[tab.key]}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ProjectView({
   project,
   allProjects,
@@ -45,478 +87,300 @@ export function ProjectView({
   onUnlinkAsset,
   onCreateCustomScene,
 }: ProjectViewProps) {
-  const [filter, setFilter] = useState<'all' | AssetKind>('all');
-  const [showLinkModal, setShowLinkModal] = useState(false);
-  const [showNewModal, setShowNewModal] = useState(false);
-
-  const [newAssetKind, setNewAssetKind] = useState<AssetKind>('scene');
-  const [newSceneName, setNewSceneName] = useState('');
-  const [newSceneBase, setNewSceneBase] = useState('snowy-forest');
-  const [newSceneNotes, setNewSceneNotes] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [showAdd, setShowAdd] = useState(false);
+  const [addMode, setAddMode] = useState<'library' | 'scene'>('library');
+  const [libFilter, setLibFilter] = useState<Filter>('all');
+  const [libSearch, setLibSearch] = useState('');
 
   const manifest = useMemo(() => getGlobalLibraryManifest(), []);
+  const [newSceneName, setNewSceneName] = useState('');
+  const [newSceneBase, setNewSceneBase] = useState(manifest.scenes[0]?.id ?? 'snowy-forest');
+  const [newSceneNotes, setNewSceneNotes] = useState('');
 
-  const filteredAssets = useMemo(() => {
-    if (filter === 'all') return project.assets;
-    return project.assets.filter((a) => a.type === filter);
-  }, [project.assets, filter]);
+  const counts = useMemo(() => {
+    const c = (t: AssetKind) => project.assets.filter((a) => a.type === t).length;
+    return { all: project.assets.length, model: c('model'), animation: c('animation'), scene: c('scene') };
+  }, [project.assets]);
 
-  const availableFromLibrary = useMemo(() => {
-    const existingKeys = new Set(project.assets.map((a) => `${a.type}:${a.id}`));
-    const items: Array<{
-      id: string;
-      type: AssetKind;
-      name: string;
-      description: string;
-      source: string;
-    }> = [];
+  const visibleAssets = useMemo(
+    () => (filter === 'all' ? project.assets : project.assets.filter((a) => a.type === filter)),
+    [project.assets, filter]
+  );
 
-    for (const m of manifest.models) {
-      if (!existingKeys.has(`model:${m.id}`)) {
-        items.push({
-          id: m.id,
-          type: 'model',
-          name: m.name,
-          description: m.description,
-          source: 'Biblioteca Global',
-        });
-      }
-    }
-    for (const a of manifest.animations) {
-      if (!existingKeys.has(`animation:${a.id}`)) {
-        items.push({
-          id: a.id,
-          type: 'animation',
-          name: a.name,
-          description: a.description,
-          source: 'Biblioteca Global',
-        });
-      }
-    }
-    for (const s of manifest.scenes) {
-      if (!existingKeys.has(`scene:${s.id}`)) {
-        items.push({
-          id: s.id,
-          type: 'scene',
-          name: s.name,
-          description: s.description,
-          source: 'Biblioteca Global',
-        });
-      }
-    }
-
-    // Also surface assets linked in other projects (e.g. custom saved scenes)
+  const library = useMemo(() => {
+    const existing = new Set(project.assets.map((a) => `${a.type}:${a.id}`));
+    const items: LibraryItem[] = [];
+    const push = (item: LibraryItem) => {
+      const key = `${item.type}:${item.id}`;
+      if (existing.has(key) || items.some((it) => `${it.type}:${it.id}` === key)) return;
+      items.push(item);
+    };
+    manifest.models.forEach((m) => push({ ...m, type: 'model', source: null }));
+    manifest.animations.forEach((a) => push({ ...a, type: 'animation', source: null }));
+    manifest.scenes.forEach((s) => push({ ...s, type: 'scene', source: null }));
+    // Escenarios guardados en otros proyectos también se pueden reutilizar.
     for (const other of allProjects) {
       if (other.id === project.id) continue;
       for (const a of other.assets) {
-        const key = `${a.type}:${a.id}`;
-        if (!existingKeys.has(key) && !items.some((it) => it.type === a.type && it.id === a.id)) {
-          items.push({
-            id: a.id,
-            type: a.type,
-            name: a.name,
-            description: a.notes ?? `Reutilizado desde "${other.name}"`,
-            source: other.name,
-          });
-        }
+        push({ id: a.id, type: a.type, name: a.name, description: a.notes ?? '', source: other.name });
       }
     }
-
     return items;
   }, [manifest, allProjects, project]);
 
-  const isRegisteredInCode = (asset: ProjectAssetLink): boolean => {
-    if (asset.type === 'model') return Boolean(getModelById(asset.id));
-    if (asset.type === 'animation') return Boolean(getAnimationById(asset.id));
-    return Boolean(getSceneById(asset.sceneStateId ? asset.id : asset.id) || getSceneById(asset.id));
+  const visibleLibrary = useMemo(() => {
+    const q = libSearch.trim().toLowerCase();
+    return library.filter(
+      (it) =>
+        (libFilter === 'all' || it.type === libFilter) &&
+        (!q || it.name.toLowerCase().includes(q) || it.id.toLowerCase().includes(q))
+    );
+  }, [library, libFilter, libSearch]);
+
+  const closeAdd = () => {
+    setShowAdd(false);
+    setLibSearch('');
   };
 
-  const handleCreateSubmit = async (e: React.FormEvent) => {
+  const handleCreateScene = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newAssetKind === 'scene' && newSceneName.trim()) {
-      await onCreateCustomScene(
-        newSceneName.trim(),
-        newSceneBase,
-        newSceneNotes.trim() || 'Escenario personalizado creado desde el Estudio'
-      );
-      setNewSceneName('');
-      setNewSceneNotes('');
-      setShowNewModal(false);
-    }
+    if (!newSceneName.trim()) return;
+    await onCreateCustomScene(
+      newSceneName.trim(),
+      newSceneBase,
+      newSceneNotes.trim() || 'Escenario personalizado'
+    );
+    setNewSceneName('');
+    setNewSceneNotes('');
+    closeAdd();
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <header className="border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="p-2 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 transition cursor-pointer"
-              title="Volver al Hub de Proyectos"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-semibold text-zinc-100">{project.name}</h1>
-                <span className="text-[11px] rounded-full bg-zinc-800 px-2 py-0.5 text-zinc-400">
-                  {project.assets.length} assets
-                </span>
-              </div>
-              <p className="text-xs text-zinc-400 mt-0.5">{project.description}</p>
-            </div>
-          </div>
+    <div className="min-h-screen bg-neutral-950 text-neutral-200">
+      <header className="border-b border-neutral-800">
+        <div className="max-w-6xl mx-auto px-6 h-14 flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 text-sm text-neutral-400 hover:text-neutral-100 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Proyectos
+          </button>
+          <span className="text-neutral-700">/</span>
+          <h1 className="text-[15px] font-semibold text-neutral-100 truncate mr-auto">{project.name}</h1>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowLinkModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 px-3 py-2 text-xs font-medium transition cursor-pointer"
-            >
-              <Link2 className="w-3.5 h-3.5 text-sky-400" />
-              Vincular existente
-              {availableFromLibrary.length > 0 && (
-                <span className="ml-0.5 rounded-full bg-sky-500/20 border border-sky-500/40 px-1.5 py-0.2 text-[10px] font-semibold text-sky-300">
-                  {availableFromLibrary.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowNewModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 px-3 py-2 text-xs font-medium transition cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Nuevo Asset / Escenario
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const firstScene = project.assets.find((a) => a.type === 'scene');
-                const firstModel = project.assets.find((a) => a.type === 'model');
-                if (firstScene) {
-                  onOpenInStudio({
-                    kind: 'scene',
-                    id: firstScene.id,
-                    sceneStateId: firstScene.sceneStateId,
-                  });
-                } else if (firstModel) {
-                  onOpenInStudio({ kind: 'model', id: firstModel.id });
-                } else {
-                  onOpenInStudio({ kind: 'scene', id: manifest.scenes[0]?.id ?? 'snowy-forest' });
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold px-4 py-2 text-xs transition cursor-pointer"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              Abrir en Estudio 3D
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowAdd(true)}
+            className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-neutral-950 font-medium px-3 py-1.5 text-sm cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Agregar
+          </button>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        {/* Filter tabs */}
-        <div className="flex items-center gap-2 mb-6 border-b border-zinc-800/80 pb-3">
-          {(
-            [
-              { key: 'all', label: 'Todos' },
-              { key: 'model', label: 'Modelos' },
-              { key: 'animation', label: 'Animaciones' },
-              { key: 'scene', label: 'Escenarios' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setFilter(tab.key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-                filter === tab.key
-                  ? 'bg-amber-500 text-zinc-950'
-                  : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+      <main className="max-w-6xl mx-auto px-6 py-6">
+        {project.description && (
+          <p className="text-sm text-neutral-400 max-w-3xl mb-6">{project.description}</p>
+        )}
 
-        {filteredAssets.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 p-10 text-center">
-            <p className="text-sm text-zinc-300">No hay elementos en esta categoría.</p>
-            <p className="text-xs text-zinc-500 mt-1">
-              Usa &ldquo;Vincular existente&rdquo; o &ldquo;Nuevo Asset / Escenario&rdquo; para
-              añadir contenido.
-            </p>
+        <TabBar value={filter} onChange={setFilter} counts={counts} />
+
+        {visibleAssets.length === 0 ? (
+          <div className="py-16 text-center">
+            <p className="text-sm text-neutral-400">Aquí no hay nada todavía.</p>
+            <button
+              type="button"
+              onClick={() => setShowAdd(true)}
+              className="mt-2 text-sm text-amber-400 hover:text-amber-300 cursor-pointer"
+            >
+              Agregar desde la biblioteca
+            </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredAssets.map((asset) => {
+          <div className="mt-6 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-5 gap-y-6">
+            {visibleAssets.map((asset) => {
               const registered = isRegisteredInCode(asset);
-              const Icon =
-                asset.type === 'model' ? Box : asset.type === 'animation' ? Film : Layers;
-              const badgeColor =
-                asset.type === 'model'
-                  ? 'text-amber-300 bg-amber-500/15 border-amber-500/30'
-                  : asset.type === 'animation'
-                  ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
-                  : 'text-sky-300 bg-sky-500/15 border-sky-500/30';
+              const open = () =>
+                onOpenInStudio({ kind: asset.type, id: asset.id, sceneStateId: asset.sceneStateId });
 
               return (
-                <div
-                  key={`${asset.type}:${asset.id}`}
-                  className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 flex flex-col justify-between hover:border-zinc-700 transition"
-                >
-                  <div>
-                    <AssetThumb
-                      kind={asset.type}
-                      id={asset.id}
-                      className="-mx-5 -mt-5 mb-4 h-40 rounded-t-2xl"
-                    />
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${badgeColor}`}
-                      >
-                        <Icon className="w-3 h-3" />
-                        {KIND_LABELS[asset.type]}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void onUnlinkAsset(asset.id, asset.type)}
-                        className="p-1.5 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
-                        title="Desvincular del proyecto"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                <article key={`${asset.type}:${asset.id}:${asset.sceneStateId ?? ''}`} className="group relative">
+                  <button
+                    type="button"
+                    onClick={open}
+                    title={asset.notes || undefined}
+                    className="block w-full overflow-hidden rounded-lg ring-1 ring-neutral-800 hover:ring-amber-500/70 transition cursor-pointer"
+                  >
+                    <AssetThumb kind={asset.type} id={asset.id} className="aspect-[4/3]" />
+                  </button>
 
-                    <h3 className="mt-3 text-base font-semibold text-zinc-100">{asset.name}</h3>
-                    <p className="mt-1 text-xs text-zinc-500 font-mono">id: {asset.id}</p>
-                    <p className="mt-2 text-xs text-zinc-400 leading-relaxed">
-                      {asset.notes || 'Sin notas adicionales.'}
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void onUnlinkAsset(asset.id, asset.type)}
+                    className="absolute top-1.5 right-1.5 rounded bg-neutral-950/80 p-1 text-neutral-400 hover:text-red-400 opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                    title="Quitar del proyecto (no borra el archivo)"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
 
-                  <div className="mt-5 pt-4 border-t border-zinc-800/80 flex items-center justify-between">
-                    <span className="text-[11px] text-zinc-500">
-                      {registered ? 'Registrado en módulo' : 'Pendiente / Personalizado'}
+                  <button type="button" onClick={open} className="mt-2 block text-left cursor-pointer">
+                    <span className="block text-sm text-neutral-100 leading-snug">{asset.name}</span>
+                    <span className="block text-xs text-neutral-500 mt-0.5" title={`id: ${asset.id}`}>
+                      {KIND_LABELS[asset.type]}
+                      {asset.sceneStateId && ' · editado'}
+                      {!registered && <span className="text-red-400/80"> · no se encuentra en código</span>}
                     </span>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenInStudio({
-                          kind: asset.type,
-                          id: asset.id,
-                          sceneStateId: asset.sceneStateId,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-800 hover:bg-amber-500 hover:text-zinc-950 text-zinc-100 text-xs font-medium px-3 py-1.5 transition cursor-pointer"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      Abrir en Estudio 3D
-                    </button>
-                  </div>
-                </div>
+                  </button>
+                </article>
               );
             })}
           </div>
         )}
       </main>
 
-      {/* Modal Vincular Asset */}
-      {showLinkModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-2xl rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl max-h-[85vh] flex flex-col">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="text-base font-semibold text-zinc-100">
-                  Vincular desde Biblioteca Global o Proyectos
-                </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Todos los módulos en <code className="text-zinc-300">src/assets/</code> aparecen
-                  automáticamente aquí.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowLinkModal(false)}
-                className="p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto space-y-2.5 pr-1">
-              {availableFromLibrary.length === 0 ? (
-                <p className="text-sm text-zinc-400 py-8 text-center">
-                  Todos los assets disponibles ya están vinculados a este proyecto.
-                </p>
-              ) : (
-                availableFromLibrary.map((item) => (
-                  <div
-                    key={`${item.type}:${item.id}`}
-                    className="flex items-center justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5"
+      {showAdd && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={closeAdd}>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl h-[80vh] rounded-lg bg-neutral-900 border border-neutral-800 flex flex-col"
+          >
+            <div className="flex items-center gap-4 px-5 pt-4">
+              <h3 className="text-sm font-semibold text-neutral-100 mr-auto">Agregar al proyecto</h3>
+              <div className="flex rounded-md bg-neutral-950 p-0.5 text-xs">
+                {(
+                  [
+                    ['library', 'Desde la biblioteca'],
+                    ['scene', 'Escenario nuevo'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setAddMode(key)}
+                    className={`rounded px-3 py-1 cursor-pointer ${
+                      addMode === key ? 'bg-neutral-800 text-neutral-100' : 'text-neutral-500 hover:text-neutral-300'
+                    }`}
                   >
-                    <AssetThumb kind={item.type} id={item.id} className="h-14 w-20 shrink-0 rounded-lg" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                          {KIND_LABELS[item.type]}
-                        </span>
-                        <span className="text-sm font-medium text-zinc-100">{item.name}</span>
-                        <span className="text-xs text-zinc-500">({item.source})</span>
-                      </div>
-                      <p className="text-xs text-zinc-400 mt-1">{item.description}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await onLinkAsset({
-                          id: item.id,
-                          type: item.type,
-                          name: item.name,
-                          notes: item.description,
-                        });
-                      }}
-                      className="shrink-0 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-medium text-xs px-3 py-1.5 cursor-pointer"
-                    >
-                      Vincular
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Nuevo Asset / Escenario */}
-      {showNewModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-semibold text-zinc-100">Nuevo Asset / Escenario</h3>
-              <button
-                type="button"
-                onClick={() => setShowNewModal(false)}
-                className="p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
-              >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button type="button" onClick={closeAdd} className="p-1 text-neutral-500 hover:text-neutral-200 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex gap-2 mb-4">
-              <button
-                type="button"
-                onClick={() => setNewAssetKind('scene')}
-                className={`flex-1 py-2 rounded-lg text-xs font-medium cursor-pointer ${
-                  newAssetKind === 'scene'
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'bg-zinc-800 text-zinc-300'
-                }`}
-              >
-                Nuevo Escenario Editable
-              </button>
-              <button
-                type="button"
-                onClick={() => setNewAssetKind('model')}
-                className={`flex-1 py-2 rounded-lg text-xs font-medium cursor-pointer ${
-                  newAssetKind === 'model'
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'bg-zinc-800 text-zinc-300'
-                }`}
-              >
-                Nuevo Modelo / Animación (Código/IA)
-              </button>
-            </div>
+            {addMode === 'library' ? (
+              <>
+                <div className="px-5 pt-4 flex items-end gap-4">
+                  <div className="flex-1">
+                    <TabBar value={libFilter} onChange={setLibFilter} />
+                  </div>
+                  <div className="relative w-48 mb-2">
+                    <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={libSearch}
+                      onChange={(e) => setLibSearch(e.target.value)}
+                      placeholder="Buscar"
+                      className="w-full rounded-md bg-neutral-950 border border-neutral-800 pl-8 pr-2 py-1 text-sm focus:outline-none focus:border-neutral-600"
+                    />
+                  </div>
+                </div>
 
-            {newAssetKind === 'scene' ? (
-              <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                    Nombre del escenario
-                  </label>
+                <div className="flex-1 overflow-y-auto px-5 py-4">
+                  {visibleLibrary.length === 0 ? (
+                    <p className="py-12 text-center text-sm text-neutral-500">
+                      {library.length === 0 ? 'Ya agregaste todo lo que hay en la biblioteca.' : 'Nada coincide.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                      {visibleLibrary.map((item) => (
+                        <button
+                          key={`${item.type}:${item.id}`}
+                          type="button"
+                          title={item.description}
+                          onClick={() =>
+                            void onLinkAsset({ id: item.id, type: item.type, name: item.name, notes: item.description })
+                          }
+                          className="group text-left cursor-pointer"
+                        >
+                          <div className="relative overflow-hidden rounded-md ring-1 ring-neutral-800 group-hover:ring-amber-500/70">
+                            <AssetThumb kind={item.type} id={item.id} className="aspect-[4/3]" />
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-sm font-medium text-white opacity-0 group-hover:opacity-100 transition">
+                              + Agregar
+                            </span>
+                          </div>
+                          <span className="mt-1.5 block text-sm text-neutral-200 leading-snug">{item.name}</span>
+                          <span className="block text-xs text-neutral-500">
+                            {KIND_LABELS[item.type]}
+                            {item.source && ` · de ${item.source}`}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <p className="border-t border-neutral-800 px-5 py-2.5 text-xs text-neutral-500">
+                  Los modelos, animaciones y escenarios nuevos se crean como archivos en{' '}
+                  <code className="text-neutral-400">src/assets/</code> y aparecen aquí solos.
+                </p>
+              </>
+            ) : (
+              <form onSubmit={(e) => void handleCreateScene(e)} className="flex-1 px-5 py-5 space-y-4 max-w-md">
+                <p className="text-xs text-neutral-400">
+                  Hace una copia editable de un escenario base: puedes mover objetos, agregar modelos y guardar
+                  cámaras sin tocar el original.
+                </p>
+                <label className="block">
+                  <span className="block text-xs text-neutral-400 mb-1">Nombre</span>
                   <input
                     type="text"
                     required
+                    autoFocus
                     value={newSceneName}
                     onChange={(e) => setNewSceneName(e.target.value)}
-                    placeholder="Ej. Emboscada Nocturna"
-                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500"
+                    placeholder="Emboscada nocturna"
+                    className="w-full rounded-md bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-neutral-600"
                   />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                    Escenario base (plantilla)
-                  </label>
+                </label>
+                <label className="block">
+                  <span className="block text-xs text-neutral-400 mb-1">Basado en</span>
                   <select
                     value={newSceneBase}
                     onChange={(e) => setNewSceneBase(e.target.value)}
-                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500"
+                    className="w-full rounded-md bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-neutral-600"
                   >
-                    {manifest.scenes.length > 0 ? (
-                      manifest.scenes.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} ({s.id})
-                        </option>
-                      ))
-                    ) : (
-                      <option value="snowy-forest">Bosque Nevando (snowy-forest)</option>
-                    )}
+                    {manifest.scenes.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
                   </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">Notas</label>
+                </label>
+                <label className="block">
+                  <span className="block text-xs text-neutral-400 mb-1">Nota (opcional)</span>
                   <input
                     type="text"
                     value={newSceneNotes}
                     onChange={(e) => setNewSceneNotes(e.target.value)}
-                    placeholder="Descripción corta..."
-                    className="w-full rounded-lg bg-zinc-950 border border-zinc-800 px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-amber-500"
+                    className="w-full rounded-md bg-neutral-950 border border-neutral-800 px-3 py-2 text-sm focus:outline-none focus:border-neutral-600"
                   />
-                </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowNewModal(false)}
-                    className="rounded-lg bg-zinc-800 text-zinc-200 text-xs px-4 py-2 cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs px-4 py-2 cursor-pointer"
-                  >
-                    Crear y Abrir
-                  </button>
-                </div>
+                </label>
+                <button
+                  type="submit"
+                  disabled={!newSceneName.trim()}
+                  className="rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-neutral-950 font-medium text-sm px-3 py-1.5 cursor-pointer"
+                >
+                  Crear y abrir en el estudio
+                </button>
               </form>
-            ) : (
-              <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 space-y-2.5 text-xs text-zinc-300">
-                <div className="flex items-center gap-2 text-amber-400 font-medium">
-                  <Sparkles className="w-4 h-4" />
-                  Auto-descubrimiento con Vite
-                </div>
-                <p className="text-zinc-400 leading-relaxed">
-                  Para crear un modelo procedural o animación modular, agrega un archivo TypeScript
-                  en:
-                </p>
-                <ul className="list-disc pl-5 space-y-1 text-zinc-300 font-mono text-[11px]">
-                  <li>src/assets/models/&lt;nombre&gt;.ts</li>
-                  <li>src/assets/animations/&lt;nombre&gt;.ts</li>
-                  <li>src/assets/scenes/&lt;nombre&gt;.ts</li>
-                </ul>
-                <p className="text-zinc-400 leading-relaxed">
-                  Consulta <code className="text-zinc-200">AGENTS.md</code> y{' '}
-                  <code className="text-zinc-200">STUDIO_CONTEXT.md</code> o pídele a tu agente
-                  conectado por MCP que lo genere y valide automáticamente.
-                </p>
-              </div>
             )}
           </div>
         </div>
