@@ -189,11 +189,10 @@ export function ExportModal({
         <div className="px-6 py-4 border-b border-zinc-800 flex items-center justify-between">
           <div>
             <h3 className="text-base font-semibold text-zinc-100">
-              Suite de Exportación — After Effects 2024+ &amp; Blender
+              Exportar
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Separa geometría sólida (<code>worldGroup</code>) y efectos de partículas (
-              <code>fxGroup</code>) para composición limpia.
+              Elige qué necesitas llevar a After Effects o Blender.
             </p>
           </div>
           <button
@@ -218,7 +217,7 @@ export function ExportModal({
             }`}
           >
             <Box className="w-3.5 h-3.5" />
-            1. .glb Animado (Geometría)
+            Modelo 3D (.glb)
           </button>
           <button
             type="button"
@@ -230,7 +229,7 @@ export function ExportModal({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            2. FX Pass (Alpha .zip)
+            Solo partículas (PNG)
           </button>
           <button
             type="button"
@@ -242,7 +241,7 @@ export function ExportModal({
             }`}
           >
             <Film className="w-3.5 h-3.5" />
-            3. Completo (PNG Alpha / Video)
+            Render final (PNG / video)
           </button>
         </div>
 
@@ -255,14 +254,13 @@ export function ExportModal({
                   <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                   <div>
                     <strong className="block font-semibold">
-                      Efectos activos detectados ({hasFx ? 'fxGroup partículas' : ''}{' '}
-                      {hasFx && hasFog ? '+ ' : ''}
-                      {hasFog ? 'scene.fog' : ''})
+                      Esta escena tiene {hasFx ? 'partículas' : ''}
+                      {hasFx && hasFog ? ' y ' : ''}
+                      {hasFog ? 'niebla' : ''}
                     </strong>
-                    Los archivos <code>.glb</code> solo exportan la geometría sólida y sus
-                    keyframes en <code>worldGroup</code>. Exporta la pestaña{' '}
-                    <strong>2. FX Pass (Alpha .zip)</strong> aparte para componer nieve/partículas
-                    encima en After Effects.
+                    El .glb solo lleva los objetos sólidos y su animación. Si quieres la
+                    nieve/partículas, expórtalas aparte en <strong>Solo partículas (PNG)</strong> y
+                    ponlas encima en After Effects.
                   </div>
                 </div>
               )}
