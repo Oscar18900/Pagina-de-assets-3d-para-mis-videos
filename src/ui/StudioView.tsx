@@ -111,7 +111,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const [selectedBoneKey, setSelectedBoneKey] = useState<string | null>(null);
   const [boneReadout, setBoneReadout] = useState<BoneTransformReadout | null>(null);
   const [autoKey, setAutoKey] = useState(true);
-  const [showSkeleton, setShowSkeleton] = useState(target.kind === 'animation' || target.kind === 'model');
+  // Apagado al inicio para ver el modelo limpio; se enciende al elegir un hueso u hornear.
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [cameraNavMode, setCameraNavMode] = useState<CameraNavMode>('orbit');
   const [fpsSpeed, setFpsSpeed] = useState(4.5);
 
@@ -163,10 +164,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
         setDetailLevel(engine.getDetailLevel());
         setLighting(engine.getLightingPreset());
         setBookmarks(engine.getCameraBookmarks());
-        if (target.kind === 'animation' || target.kind === 'model') {
-          engine.setShowSkeleton(true);
-          setShowSkeleton(true);
-        }
+        engine.setShowSkeleton(false);
+        setShowSkeleton(false);
       },
     });
     engineRef.current = engine;
@@ -266,18 +265,33 @@ export function StudioView({ target, onBack }: StudioViewProps) {
     };
   }, [target]);
 
-  const handleSaveScene = async () => {
-    if (!engineRef.current) return;
-    const savedPath = await engineRef.current.saveCurrentScene();
-    showToast(`Escena guardada en ${savedPath}`);
+  /** Un solo "Guardar": escena (objetos, luz, cámaras) + keyframes del esqueleto + Theatre.js. */
+  const handleSaveAll = async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    try {
+      await engine.saveCurrentScene();
+      if (keyframeTracks.length > 0) await engine.saveCurrentKeyframes();
+      await theatreManager.saveCurrentState().catch(() => false);
+      showToast('Guardado');
+    } catch (err) {
+      showToast(err instanceof Error ? `No se pudo guardar: ${err.message}` : 'No se pudo guardar');
+    }
   };
 
-  const handleSaveKeyframes = async () => {
-    if (!engineRef.current) return;
-    const savedAnimPath = await engineRef.current.saveCurrentKeyframes();
-    await theatreManager.saveCurrentState().catch(() => false);
-    showToast(`Keyframes guardados en ${savedAnimPath}`);
-  };
+  // Ctrl/Cmd + S guarda todo (siempre con la versión más reciente del handler).
+  const saveAllRef = useRef(handleSaveAll);
+  saveAllRef.current = handleSaveAll;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void saveAllRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const handleCopyCameraCode = async () => {
     if (!engineRef.current) return;
@@ -369,7 +383,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                   setDetailLevel(lvl.id);
                   engineRef.current?.setDetailLevel(lvl.id);
                 }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition cursor-pointer ${
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition cursor-pointer ${
                   detailLevel === lvl.id
                     ? 'bg-amber-500 text-zinc-950'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -412,27 +426,18 @@ export function StudioView({ target, onBack }: StudioViewProps) {
 
           <button
             type="button"
-            onClick={() => void handleSaveKeyframes()}
-            className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
-            title="Guardar keyframes del esqueleto y Theatre.js en disco"
-          >
-            <Save className="w-3.5 h-3.5 text-purple-400" />
-            Guardar Keyframes
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleSaveScene()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 px-3 py-1.5 text-xs font-medium cursor-pointer"
+            onClick={() => void handleSaveAll()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap"
+            title="Guarda la escena, las cámaras y los keyframes (Ctrl+S)"
           >
             <Save className="w-3.5 h-3.5" />
-            Guardar escena
+            Guardar
           </button>
 
           <button
             type="button"
             onClick={() => setShowExportModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold px-3 py-1.5 text-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
             Exportar
@@ -745,7 +750,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               engineRef.current?.setAnimationMode('keyframes');
               engineRef.current?.updateBoneTransform(boneKey, pos, rotDeg);
             }}
-            onSaveKeyframes={() => void handleSaveKeyframes()}
+            onSaveKeyframes={() => void handleSaveAll()}
           />
         </main>
 

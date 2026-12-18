@@ -179,7 +179,7 @@ export function KeyframeTimeline({
   return (
     <div className="shrink-0 border-t border-zinc-800 bg-zinc-950 flex flex-col select-none z-10">
       {/* Transport & Mode Header */}
-      <div className="h-11 px-3 flex items-center justify-between gap-3 border-b border-zinc-800/80">
+      <div className="min-h-11 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-zinc-800/80 whitespace-nowrap">
         {/* Left: Playback + Keyframe Nav */}
         <div className="flex items-center gap-2">
           <button
@@ -236,7 +236,7 @@ export function KeyframeTimeline({
 
         {/* Center Scrubber when collapsed */}
         {!expanded && (
-          <div className="flex-1 max-w-md flex items-center">
+          <div className="flex-1 min-w-32 max-w-md flex items-center">
             <input
               type="range"
               min={0}
@@ -250,7 +250,7 @@ export function KeyframeTimeline({
         )}
 
         {/* Right: Mode Switch + Bake + Skeleton + AutoKey + Expand */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="flex items-center rounded-md border border-zinc-800 bg-zinc-900 p-0.5">
             <button
               type="button"
@@ -346,7 +346,7 @@ export function KeyframeTimeline({
             type="button"
             onClick={onSaveKeyframes}
             className="inline-flex items-center gap-1 rounded-md border border-purple-500/40 bg-purple-500/15 hover:bg-purple-500/25 px-2 py-1 text-[11px] text-purple-200 cursor-pointer"
-            title="Guardar keyframes del esqueleto en disco"
+            title="Guardar escena y keyframes en disco"
           >
             <Save className="w-3 h-3" />
             Guardar
