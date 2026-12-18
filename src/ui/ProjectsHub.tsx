@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Project } from '../types/project';
+import { AssetThumb } from './AssetThumb';
 
 interface ProjectsHubProps {
   projects: Project[];
@@ -175,6 +176,13 @@ export function ProjectsHub({
                   className="group rounded-2xl border border-zinc-800 bg-zinc-900/60 hover:border-zinc-700 hover:bg-zinc-900 transition flex flex-col justify-between p-5"
                 >
                   <div>
+                    {project.assets.length > 0 && (
+                      <div className="-mx-5 -mt-5 mb-4 grid grid-cols-3 gap-px overflow-hidden rounded-t-2xl">
+                        {project.assets.slice(0, 3).map((a) => (
+                          <AssetThumb key={`${a.type}:${a.id}`} kind={a.type} id={a.id} className="h-24" />
+                        ))}
+                      </div>
+                    )}
                     <div className="flex items-start justify-between gap-2">
                       {isEditing ? (
                         <div className="flex items-center gap-1.5 flex-1">

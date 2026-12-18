@@ -17,6 +17,7 @@ import {
   getModelById,
   getSceneById,
 } from '../assets/registry';
+import { AssetThumb } from './AssetThumb';
 import type { AssetKind, Project, ProjectAssetLink } from '../types/project';
 
 interface ProjectViewProps {
@@ -271,6 +272,11 @@ export function ProjectView({
                   className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5 flex flex-col justify-between hover:border-zinc-700 transition"
                 >
                   <div>
+                    <AssetThumb
+                      kind={asset.type}
+                      id={asset.id}
+                      className="-mx-5 -mt-5 mb-4 h-40 rounded-t-2xl"
+                    />
                     <div className="flex items-center justify-between gap-2">
                       <span
                         className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${badgeColor}`}
@@ -356,7 +362,8 @@ export function ProjectView({
                     key={`${item.type}:${item.id}`}
                     className="flex items-center justify-between gap-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5"
                   >
-                    <div>
+                    <AssetThumb kind={item.type} id={item.id} className="h-14 w-20 shrink-0 rounded-lg" />
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
                           {KIND_LABELS[item.type]}
