@@ -238,7 +238,7 @@ server.tool(
 // 3. validate_asset
 server.tool(
   'validate_asset',
-  'Valida convenciones del estudio (worldGroup/fxGroup, soporte detailLevel, flatShading, conteo de triángulos por nivel y compatibilidad .glb).',
+  'Valida el asset: registro y export default, separación worldGroup/fxGroup y compatibilidad .glb. Reporta como información (sin bloquear) el conteo de triángulos por nivel, si detailLevel cambia la geometría y si los materiales son facetados.',
   {
     id: z.string().min(1).describe('ID del modelo, animación o escenario (ej. smilodon, snowy-forest)'),
     kind: z.enum(['model', 'animation', 'scene']).default('model').describe('Tipo de asset'),

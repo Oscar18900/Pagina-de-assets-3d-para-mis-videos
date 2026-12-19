@@ -3,7 +3,7 @@
 > **Ámbito de este archivo:** Estas reglas aplican a **agentes de programación locales** con acceso al repositorio, terminal, servidor MCP y Git (Antigravity, Cursor, Claude Code).
 > Para asistentes de **chat web externos** (Gemini Web, ChatGPT web, etc., sin acceso local), usa [`STUDIO_CONTEXT.md`](STUDIO_CONTEXT.md).
 
-Este repositorio es un **Estudio Local de Assets y Animaciones 3D Low-Poly multipropósito** para producir todo tipo de clips y modelos (personajes, vehículos, arquitectura, sci-fi, props, escenarios, criaturas) listos para **After Effects 2024+** (`.glb` animado, Secuencia PNG Alpha `.zip`, MP4/WebM) y **Blender**.
+Este repositorio es un **Estudio Local de Assets y Animaciones 3D multipropósito** (low-poly facetado, estilizado suave o detallado: el estilo lo decide cada asset) para producir todo tipo de clips y modelos (personajes, vehículos, arquitectura, sci-fi, props, escenarios, criaturas) listos para **After Effects 2024+** (`.glb` animado, Secuencia PNG Alpha `.zip`, MP4/WebM) y **Blender**.
 
 ---
 
@@ -15,8 +15,8 @@ Este repositorio es un **Estudio Local de Assets y Animaciones 3D Low-Poly multi
   - Construye los pivotes del `rig` con `rotation = (0, 0, 0)` y extremidades colgando hacia `-Y`.
   - Partes orientadas a `+Z` (cabeza, mandíbula): `rotation.x > 0` baja hacia `-Y`, `rotation.x < 0` sube hacia `+Y`.
   - Extremidades colgando hacia `-Y` (patas, brazos): `rotation.x < 0` balancea adelante (`+Z`), `rotation.x > 0` balancea atrás (`-Z`).
-- **Estética y Calidad Low-Poly:** Todo material estándar debe usar **`flatShading: true`**. Aplica el **Estándar de Esculpido Low-Poly** de [`STUDIO_CONTEXT.md`](STUDIO_CONTEXT.md): paleta rica (5–10 materiales con `roughness`/`metalness` variados), volúmenes esculpidos/ahusados (no cajas crudas), tapas de unión en articulaciones y detalles secundarios en silueta.
-- **Soporte obligatorio de `detailLevel`:** Todos los modelos y escenarios reciben `{ detailLevel: 'ultra-low' | 'low' | 'medium' }` y deben ajustar segmentos/subdivisiones/detalles de forma visible y cuantificable en conteo de triángulos.
+- **Estilo libre, sin límite de triángulos:** Low-poly ya **no es obligatorio**. Usa `flatShading: true` solo si el asset busca el look facetado; para un look suave o realista déjalo en `false` y usa más segmentos. No hay presupuesto de triángulos: usa el detalle que el asset necesite. El viewport tiene un control **Sombreado (Original / Facetado / Suave)** para previsualizar cualquier asset en ambos estilos. Sigue aplicando el **Estándar de Calidad Visual** de [`STUDIO_CONTEXT.md`](STUDIO_CONTEXT.md): paleta rica (5–10 materiales con `roughness`/`metalness` variados), volúmenes esculpidos/ahusados (no cajas crudas), tapas de unión en articulaciones y detalles secundarios en silueta.
+- **`detailLevel` es opcional:** Los modelos y escenarios reciben `{ detailLevel: 'ultra-low' | 'low' | 'medium' }` (en la UI: Bajo / Medio / Alto; el estudio abre en `'medium'`). Si el asset es pesado, conviene que `'ultra-low'`/`'low'` reduzcan segmentos para previsualizar rápido; si no tiene sentido para el asset, puede ignorarlo.
 - **Separación estricta `worldGroup` vs `fxGroup`:**
   - `worldGroup`: Únicamente geometría sólida exportable a `.glb` (terreno, árboles, rocas, personajes, props).
   - `fxGroup`: Únicamente efectos no compatibles o separados del `.glb` (partículas `THREE.Points`, polvo, nieve, chispas). **Nunca** metas partículas dentro de `worldGroup`.
@@ -57,7 +57,7 @@ Consulta [`STUDIO_CONTEXT.md`](STUDIO_CONTEXT.md) para los contratos TypeScript 
 ## 5. Verificación Obligatoria Antes de Terminar (Solo Agentes Locales)
 1. `npm run build` compila con **0 errores** de TypeScript y Vite.
 2. Si tienes acceso al servidor MCP local (`mcp-server/index.mjs`, configurado vía `mcp-server/mcp-config.example.json`):
-   - Ejecuta **`validate_asset`** sobre el asset para confirmar `detailLevel`, `flatShading`, separación `worldGroup`/`fxGroup`, conteo de triángulos por nivel y compatibilidad `.glb`.
+   - Ejecuta **`validate_asset`** sobre el asset para confirmar la separación `worldGroup`/`fxGroup` y la compatibilidad `.glb`. El conteo de triángulos por nivel, `detailChangesGeometry` y `flatShadingOk` son solo informativos (no bloquean).
    - Ejecuta **`render_preview`** en al menos un ángulo y frame (`0..1`) para inspeccionar visualmente el resultado.
 
 ---

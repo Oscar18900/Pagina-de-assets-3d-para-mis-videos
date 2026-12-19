@@ -1,7 +1,7 @@
 # STUDIO_CONTEXT.md — Guía Completa para Chats Web (Gemini Web, ChatGPT, Claude)
 
 > **Ámbito de este archivo:** Este documento está diseñado para **asistentes de chat web externos** (sin acceso a terminal, `npm run build`, MCP ni Git). Tu único trabajo es generar **código TypeScript limpio, completo y listo para copiar/pegar** en el proyecto.
-> **Propósito del Estudio:** Este es un **Estudio 3D Low-Poly multipropósito** para **cualquier tipo de asset y temática** (personajes humanoides, vehículos, naves/sci-fi, arquitectura, props, armas, objetos cotidianos, entornos, flora o criaturas). **Nunca asumas una temática específica** (ni prehistórica ni ninguna otra) a menos que el usuario la pida explícitamente.
+> **Propósito del Estudio:** Este es un **Estudio 3D multipropósito** (low-poly facetado, estilizado suave o detallado; el estilo lo decide cada asset o lo pide el usuario) para **cualquier tipo de asset y temática** (personajes humanoides, vehículos, naves/sci-fi, arquitectura, props, armas, objetos cotidianos, entornos, flora o criaturas). **Nunca asumas una temática específica** (ni prehistórica ni ninguna otra) a menos que el usuario la pida explícitamente.
 
 ---
 
@@ -25,14 +25,14 @@ Al inicio de cada bloque de código indica siempre la ruta exacta donde el usuar
 
 ---
 
-## 2. Estándar de Calidad Visual y Esculpido Low-Poly (MUY IMPORTANTE)
-**Evita el "programmer art" cuadrado o simplista.** No entregues bloques rectangulares (`BoxGeometry` sin esculpir) ni cilindros rectos unidos con 2 colores planos. Cada modelo debe lucir como un **asset profesional facetado de estudio** siguiendo estas técnicas:
+## 2. Estándar de Calidad Visual y Esculpido (MUY IMPORTANTE)
+**Evita el "programmer art" cuadrado o simplista.** No entregues bloques rectangulares (`BoxGeometry` sin esculpir) ni cilindros rectos unidos con 2 colores planos. Cada modelo debe lucir como un **asset profesional de estudio** (facetado o suave, según el estilo pedido) siguiendo estas técnicas:
 
 1. **Paleta rica y materiales diferenciados (5 a 10 materiales):**
    - Usa tono principal, variantes más oscuras/claras para profundidad, detalles de acento y contraste.
    - Varía `roughness` y `metalness` según la superficie (mate `0.80–0.92` para tela/piel/piedra/madera; semibrillante o metálico `0.15–0.40` / `metalness: 0.2–0.85` para metal, vidrio, visores, dientes, faros o pantallas).
    - Usa `emissive` + `emissiveIntensity` sutil en ojos, luces, faros, reactores o pantallas cuando aplique.
-   - Todo `MeshStandardMaterial` debe conservar **`flatShading: true`**.
+   - **`flatShading` es una decisión de estilo, no una regla:** `true` para el look low-poly facetado; `false` (con más segmentos) para un look suave, orgánico o realista. Si el usuario no dice nada, pregunta o usa el estilo de los assets que pegó.
 2. **Volúmenes esculpidos y ahusados (no cajas crudas):**
    - Esculpe siluetas usando `DodecahedronGeometry` / `OctahedronGeometry` con escalado no uniforme (`.scale(x, y, z)`), `CylinderGeometry(rTop, rBot, len, segs)` ahusado (con extremos de distinto radio), `ConeGeometry`, `TubeGeometry` o deformación directa de vértices (`pos.setXYZ(...)` + `geo.computeVertexNormals()`).
    - Para vehículos, arquitectura o props mecánicos: agrega biseles, guardafangos, marcos, molduras, antenas, remaches, alerones o paneles en capas (evita un solo cubo liso).
@@ -40,10 +40,9 @@ Al inicio de cada bloque de código indica siempre la ruta exacta donde el usuar
    - Coloca piezas de unión (cápsulas, dodecaedros o cilindros/ejes) en hombros, codos, rodillas, tobillos, ejes de ruedas o bisagras mecánicas para que al animar las extremidades **nunca queden huecos ni parezcan palos desconectados**.
 4. **Detalles secundarios de silueta:**
    - Añade al menos 4–6 detalles de segundo nivel que rompan la silueta básica (ej. en personajes: cejas/visor, hombreras/omóplatos, dedos/garras, cinturón/mochila; en vehículos/sci-fi: faros, escapes, cristales, alerón, suspensión; en entornos/arquitectura: marcos, tejas/vigas, grietas, musgo/nieve).
-5. **Presupuesto orientativo de triángulos según `detailLevel`:**
-   - `'ultra-low'`: ~300 – 1,200 triángulos (geometría ligera y silueta clara).
-   - `'low'`: ~1,000 – 3,000 triángulos (equilibrio óptimo).
-   - `'medium'`: ~2,500 – 6,000+ triángulos (máximo detalle facetado, subdivisiones extra, garras/paneles/accesorios adicionales).
+5. **Sin límite de triángulos; `detailLevel` es opcional:**
+   - Usa la cantidad de geometría que el asset necesite. No hay presupuesto mínimo ni máximo.
+   - `detailLevel` (`'ultra-low' | 'low' | 'medium'`) es una opción para previsualizar rápido: si el modelo es pesado, haz que los niveles bajos reduzcan segmentos o quiten detalles pequeños. `'medium'` debe ser siempre la versión completa. Si no aplica al asset, puedes ignorarlo.
 
 ---
 
@@ -411,8 +410,8 @@ Antes de mostrar el código al usuario, confirma internamente cada punto:
 2. [ ] **Calidad visual esculpida (Sección 2):** Paleta rica (5–10 materiales con `roughness`/`metalness` variados), volúmenes ahusados o esculpidos (sin cajas crudas), tapas/bisagras en articulaciones y detalles secundarios en silueta.
 3. [ ] **IDs coincidentes:** `animation.targetModelId === model.id`, `model.defaultAnimationId === animation.id`, y `metadata.id === definition.id`.
 4. [ ] **Sin nombres repetidos:** Cada `id` y cada `object.name` en el árbol es único.
-5. [ ] **Estética Low-Poly:** Todos los `MeshStandardMaterial` tienen `flatShading: true`.
-6. [ ] **`detailLevel` real:** `'ultra-low' | 'low' | 'medium'` cambia subdivisiones y detalles adicionales de forma cuantificable.
+5. [ ] **Estilo coherente:** `flatShading` es `true` en todo el modelo si se pidió low-poly facetado, o `false` (con segmentos suficientes) si se pidió un look suave/realista. No mezcles estilos sin motivo.
+6. [ ] **`detailLevel` (opcional):** `'medium'` es la versión completa; si el modelo es pesado, los niveles bajos reducen segmentos o detalles.
 7. [ ] **Orientación y piso:** Frente hacia `+Z`, base/ruedas/patas descansando en `Y = 0` en pose de reposo con rotaciones en `0`.
 8. [ ] **Separación FX y compilación TS:** Ningún `THREE.Points` está dentro de `worldGroup`; tipos estrictos sin `any` y `export default`.
 
@@ -420,7 +419,7 @@ Antes de mostrar el código al usuario, confirma internamente cada punto:
 
 ## 8. Prompt Recomendado para Pegar en Gemini Web
 ```text
-Actúa como artista técnico y desarrollador Three.js + TypeScript para mi Estudio 3D Low-Poly multipropósito.
+Actúa como artista técnico y desarrollador Three.js + TypeScript para mi Estudio 3D multipropósito (el estilo, low-poly facetado o suave/detallado, te lo indico en cada pedido).
 Usa exclusivamente las reglas, estándar de esculpido (Sección 2), tabla de huesos, signos de rotación y tipos de STUDIO_CONTEXT.md (pegado arriba).
 Prioriza acabados esculpidos con múltiples materiales, biseles/ahusados, tapas en articulaciones y detalles secundarios de silueta (nada de bloques simples).
 Indica en la primera línea de cada bloque la ruta exacta del archivo (`src/assets/models/...`, `src/assets/animations/...` o `src/assets/scenes/...`).

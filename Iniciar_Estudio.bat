@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Estudio 3D Low-Poly - Servidor Local
+title Estudio 3D - Servidor Local
 
 echo ==================================================
 echo   Estudio Local de Assets y Animaciones 3D

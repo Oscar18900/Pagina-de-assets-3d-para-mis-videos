@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   getAnimationById,
   getAnimationsForModel,
@@ -40,6 +41,16 @@ import { applyLightingPreset, type StudioLightsRig } from './lightingPresets';
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 export type AnimationMode = 'procedural' | 'keyframes';
 export type CameraNavMode = 'orbit' | 'first-person';
+/**
+ * Cómo se sombrea la geometría en el viewport (y en lo que se exporta):
+ * - original: lo que decidió cada asset (flatShading o no).
+ * - flat: todo facetado (look low-poly).
+ * - smooth: normales suavizadas por ángulo (las aristas de más de 60° siguen duras).
+ */
+export type ShadingMode = 'original' | 'flat' | 'smooth';
+
+/** Ángulo a partir del cual una arista se mantiene dura en el modo "Suave". */
+const SMOOTH_CREASE_ANGLE = Math.PI / 3;
 
 export interface BoneTransformReadout {
   boneKey: string;
@@ -122,7 +133,12 @@ export class StudioEngine {
   private container: HTMLElement;
   private callbacks: StudioEngineCallbacks;
   private target: LoadedTargetSpec | null = null;
-  private detailLevel: DetailLevel = 'low';
+  // El nivel de detalle es solo una opción: por defecto se ve todo el detalle que trae el asset.
+  private detailLevel: DetailLevel = 'medium';
+  private shadingMode: ShadingMode = 'original';
+  // original -> suavizada y suavizada -> original (también sirve para objetos clonados).
+  private smoothGeometryCache = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+  private smoothToOriginalGeometry = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
   private lightingPreset: LightingPresetId = 'dark-studio';
   private objects: SceneObjectEntry[] = [];
   private selectedInstanceId: string | null = null;
@@ -576,6 +592,7 @@ export class StudioEngine {
       this.applySavedObjectTransforms(preservedTransforms);
     }
 
+    this.applyShading(this.worldGroup);
     this.applyLighting();
     this.buildSkeletonOverlay();
     this.applyFrame(this.normalizedTime);
@@ -671,6 +688,7 @@ export class StudioEngine {
     built.group.position.set((Math.random() - 0.5) * 2.2, 0, (Math.random() - 0.5) * 2.2);
 
     this.worldGroup.add(built.group);
+    this.applyShading(built.group);
     if (built.fxGroup) {
       this.fxGroup.add(built.fxGroup);
     }
@@ -701,6 +719,7 @@ export class StudioEngine {
     const instanceId = `glb-${Date.now().toString().slice(-5)}`;
     object.name = instanceId;
     this.worldGroup.add(object);
+    this.applyShading(object);
 
     if (clips.length > 0) {
       const mixer = new THREE.AnimationMixer(object);
@@ -760,6 +779,7 @@ export class StudioEngine {
         built.group.rotation.copy(src.object.rotation);
         built.group.scale.copy(src.object.scale);
         this.worldGroup.add(built.group);
+        this.applyShading(built.group);
 
         const copyEntry: SceneObjectEntry = {
           instanceId,
@@ -784,6 +804,7 @@ export class StudioEngine {
     cloned.name = instanceId;
     cloned.position.add(new THREE.Vector3(0.8, 0, 0.4));
     this.worldGroup.add(cloned);
+    this.applyShading(cloned);
     this.objects.push({
       instanceId,
       name: `${src.name} (Copia)`,
@@ -825,6 +846,62 @@ export class StudioEngine {
 
   public getDetailLevel(): DetailLevel {
     return this.detailLevel;
+  }
+
+  public getShadingMode(): ShadingMode {
+    return this.shadingMode;
+  }
+
+  public setShadingMode(mode: ShadingMode): void {
+    if (this.shadingMode === mode) return;
+    this.shadingMode = mode;
+    this.applyShading(this.worldGroup);
+    this.emitTelemetry();
+  }
+
+  /**
+   * Aplica el modo de sombreado a un subárbol. Guarda la geometría y el flatShading
+   * originales para poder volver a "Original" sin reconstruir el asset.
+   */
+  private applyShading(root: THREE.Object3D): void {
+    const mode = this.shadingMode;
+    root.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.isSkeletonHelper) return;
+
+      // Geometría: en "Suave" se usan normales por ángulo de pliegue (no se tocan mallas con skin/morphs).
+      const canSmoothGeometry =
+        !(mesh as THREE.SkinnedMesh).isSkinnedMesh && !mesh.morphTargetInfluences;
+      const current = mesh.geometry;
+      const original = this.smoothToOriginalGeometry.get(current) ?? current;
+      if (mode === 'smooth' && canSmoothGeometry) {
+        let smooth = this.smoothGeometryCache.get(original);
+        if (!smooth) {
+          smooth = toCreasedNormals(original, SMOOTH_CREASE_ANGLE);
+          this.smoothGeometryCache.set(original, smooth);
+          this.smoothToOriginalGeometry.set(smooth, original);
+        }
+        mesh.geometry = smooth;
+      } else if (original !== current) {
+        mesh.geometry = original;
+      }
+
+      // Materiales: forzar o restaurar flatShading.
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const material of materials) {
+        if (!material || !('flatShading' in material)) continue;
+        const mat = material as THREE.MeshStandardMaterial;
+        if (mat.userData.originalFlatShading === undefined) {
+          mat.userData.originalFlatShading = mat.flatShading;
+        }
+        const next =
+          mode === 'flat' ? true : mode === 'smooth' ? false : Boolean(mat.userData.originalFlatShading);
+        if (mat.flatShading !== next) {
+          mat.flatShading = next;
+          mat.needsUpdate = true;
+        }
+      }
+    });
   }
 
   public setLightingPreset(preset: LightingPresetId): void {
@@ -1609,13 +1686,15 @@ export class StudioEngine {
           }
         }
 
+        // Informativo: el nivel de detalle y el facetado son opcionales, no hay límite de triángulos.
         const detailChangesGeometry =
           trianglesByLevel['ultra-low'] <= trianglesByLevel['low'] &&
           trianglesByLevel['low'] <= trianglesByLevel['medium'] &&
           trianglesByLevel['ultra-low'] < trianglesByLevel['medium'];
 
         return {
-          ok: flatShadingOk && !hasParticlesInWorld && detailChangesGeometry,
+          // Solo bloquea lo que rompe el .glb: partículas dentro de worldGroup.
+          ok: !hasParticlesInWorld,
           id,
           kind,
           trianglesByLevel,

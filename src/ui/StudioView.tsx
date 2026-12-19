@@ -43,15 +43,29 @@ import {
   type BoneTransformReadout,
   type CameraNavMode,
   type ExportHookOptions,
+  type ShadingMode,
   type StudioTelemetry,
   type TransformMode,
 } from '../studio/StudioEngine';
 import { theatreManager } from '../studio/theatreManager';
 import { exportVideoClip } from '../studio/videoExporter';
 import type { AssetKind } from '../types/project';
+import { SegmentedControl, type SegmentedOption } from './controls';
 import { ExportModal } from './ExportModal';
 import { KeyframeTimeline } from './KeyframeTimeline';
 import { ViewportOverlays } from './ViewportOverlays';
+
+const SHADING_OPTIONS: readonly SegmentedOption<ShadingMode>[] = [
+  { id: 'original', label: 'Original', title: 'Como lo definió cada asset' },
+  { id: 'flat', label: 'Facetado', title: 'Caras planas, look low-poly' },
+  { id: 'smooth', label: 'Suave', title: 'Normales suavizadas (las aristas marcadas se conservan)' },
+];
+
+const DETAIL_OPTIONS: readonly SegmentedOption<DetailLevel>[] = [
+  { id: 'ultra-low', label: 'Bajo' },
+  { id: 'low', label: 'Medio' },
+  { id: 'medium', label: 'Alto' },
+];
 
 interface StudioViewProps {
   target: {
@@ -68,7 +82,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [assetName, setAssetName] = useState(target.id);
-  const [detailLevel, setDetailLevel] = useState<DetailLevel>('low');
+  const [detailLevel, setDetailLevel] = useState<DetailLevel>('medium');
+  const [shadingMode, setShadingMode] = useState<ShadingMode>('original');
   const [lighting, setLighting] = useState<LightingPresetId>('dark-studio');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioId>('16:9');
   const [showRuleOfThirds, setShowRuleOfThirds] = useState(false);
@@ -162,6 +177,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
         setDurationSec(info.durationSec);
         setActiveAnimId(info.animationId);
         setDetailLevel(engine.getDetailLevel());
+        setShadingMode(engine.getShadingMode());
         setLighting(engine.getLightingPreset());
         setBookmarks(engine.getCameraBookmarks());
         engine.setShowSkeleton(false);
@@ -366,34 +382,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
           </div>
         </div>
 
-        {/* Center Quality + Telemetry HUD */}
+        {/* Center Telemetry HUD */}
         <div className="flex items-center gap-3">
-          <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5">
-            {(
-              [
-                { id: 'ultra-low', label: 'Ultra-Low' },
-                { id: 'low', label: 'Low' },
-                { id: 'medium', label: 'Medium' },
-              ] as const
-            ).map((lvl) => (
-              <button
-                key={lvl.id}
-                type="button"
-                onClick={() => {
-                  setDetailLevel(lvl.id);
-                  engineRef.current?.setDetailLevel(lvl.id);
-                }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition cursor-pointer ${
-                  detailLevel === lvl.id
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                {lvl.label}
-              </button>
-            ))}
-          </div>
-
           <div className="hidden lg:flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-[11px] font-mono text-zinc-300">
             <span>
               Tris: <strong className="text-amber-400">{telemetry.triangles.toLocaleString()}</strong>
@@ -785,6 +775,36 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                   <span className="truncate">{p.label}</span>
                 </button>
               ))}
+            </div>
+          </section>
+
+          {/* Vista: detalle y sombreado (opcionales) */}
+          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Vista</h2>
+            <div>
+              <span className="block text-[11px] text-zinc-400 mb-1.5">Sombreado</span>
+              <SegmentedControl
+                value={shadingMode}
+                options={SHADING_OPTIONS}
+                onChange={(mode) => {
+                  setShadingMode(mode);
+                  engineRef.current?.setShadingMode(mode);
+                }}
+              />
+            </div>
+            <div>
+              <span className="block text-[11px] text-zinc-400 mb-1.5">Nivel de detalle</span>
+              <SegmentedControl
+                value={detailLevel}
+                options={DETAIL_OPTIONS}
+                onChange={(lvl) => {
+                  setDetailLevel(lvl);
+                  engineRef.current?.setDetailLevel(lvl);
+                }}
+              />
+              <p className="mt-1.5 text-[10px] text-zinc-500 leading-snug">
+                Opcional. Solo cambia los modelos que traen versiones más ligeras.
+              </p>
             </div>
           </section>
 

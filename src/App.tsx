@@ -145,7 +145,7 @@ export default function App() {
     const sceneStateId = `${slugify(name)}-${Date.now().toString().slice(-4)}`;
     await saveSceneState(sceneStateId, {
       id: sceneStateId,
-      detailLevel: 'low',
+      detailLevel: 'medium',
       lightingPreset: 'dark-studio',
       objects: [],
       cameraBookmarks: [],
