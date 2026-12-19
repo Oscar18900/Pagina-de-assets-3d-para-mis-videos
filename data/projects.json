@@ -54,6 +54,12 @@
           "type": "animation",
           "name": "Llamas de la Fogata",
           "notes": "Parpadeo del fuego en bucle: llamas, brasas y luz."
+        },
+        {
+          "id": "hombre-realista",
+          "type": "model",
+          "name": "Hombre Base Realista",
+          "notes": "Maniquí masculino de 1.80 m con proporciones reales y rig humanoide estándar (sin animación)."
         }
       ]
     }
