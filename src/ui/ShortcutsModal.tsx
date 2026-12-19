@@ -33,6 +33,27 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       ['Rueda', 'Avanzar / retroceder'],
     ],
   },
+  {
+    title: 'Línea de tiempo (modo Animar)',
+    items: [
+      ['Arrastrar en vacío', 'Seleccionar varios keyframes'],
+      ['Shift / Ctrl + clic', 'Sumar o quitar de la selección'],
+      ['Arrastrar keyframe', 'Mover la selección (se pega a cuadros y al cabezal)'],
+      ['Doble clic', 'Llevar el cabezal al keyframe'],
+      ['Clic derecho', 'Interpolación, copiar, pegar, borrar'],
+      ['Supr', 'Borrar keyframes seleccionados'],
+      ['Ctrl + C / Ctrl + V', 'Copiar / pegar en el cabezal'],
+      ['Ctrl + A', 'Seleccionar todos'],
+      ['Ctrl + Z / Ctrl + Shift + Z', 'Deshacer / rehacer keyframes'],
+      ['F9', 'Interpolación suave (Easy Ease)'],
+      ['Ctrl + Alt + H', 'Mantener (Hold)'],
+      ['J / K', 'Keyframe anterior / siguiente'],
+      ['Re Pág / Av Pág', 'Cuadro anterior / siguiente (Shift: 10)'],
+      ['Inicio / Fin', 'Primer / último cuadro'],
+      ['U', 'Ver solo huesos animados / todos'],
+      ['Alt + rueda  ·  = / -', 'Zoom de la línea de tiempo'],
+    ],
+  },
 ];
 
 export function ShortcutsModal({ open, onClose }: { open: boolean; onClose: () => void }) {

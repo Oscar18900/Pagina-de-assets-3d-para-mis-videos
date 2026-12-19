@@ -94,6 +94,8 @@ export interface StudioEngineCallbacks {
   onTransformModeChanged?: (mode: TransformMode) => void;
   onCameraNavModeChanged?: (mode: CameraNavMode) => void;
   onAnimationEnabledChanged?: (enabled: boolean) => void;
+  onKeyframeHistoryChanged?: (state: { canUndo: boolean; canRedo: boolean }) => void;
+  onDurationChanged?: (durationSec: number) => void;
 }
 
 export interface ExportHookOptions {
@@ -157,9 +159,15 @@ export class StudioEngine {
   private animationOptions: Record<string, unknown> = {};
   private externalMixers: THREE.AnimationMixer[] = [];
   private durationSec = 3.2;
+  /** true si la duración viene de un clip guardado o la cambió el usuario: no se pisa al reconstruir. */
+  private durationFromUser = false;
 
   private animationMode: AnimationMode = 'procedural';
   private keyframeTracks: SkeletonKeyframeTrack[] = [];
+  // Historial de edición de keyframes (Ctrl+Z / Ctrl+Shift+Z). Las pistas son inmutables,
+  // así que basta con guardar referencias.
+  private keyframeUndo: SkeletonKeyframeTrack[][] = [];
+  private keyframeRedo: SkeletonKeyframeTrack[][] = [];
   private selectedBoneKey: string | null = null;
   private autoKey = true;
   private showSkeleton = false;
@@ -475,14 +483,21 @@ export class StudioEngine {
     // Load saved skeleton keyframe clip if present
     const clipKey = this.getKeyframeClipKey();
     const savedClip = clipKey ? await fetchKeyframeClip(clipKey).catch(() => null) : null;
+    this.durationFromUser = false;
     if (savedClip && Array.isArray(savedClip.tracks) && savedClip.tracks.length > 0) {
       this.keyframeTracks = savedClip.tracks;
-      this.durationSec = savedClip.durationSec || this.durationSec;
+      if (savedClip.durationSec > 0) {
+        this.durationSec = savedClip.durationSec;
+        this.durationFromUser = true;
+      }
       this.animationMode = 'keyframes';
     } else {
       this.keyframeTracks = [];
       this.animationMode = 'procedural';
     }
+    this.keyframeUndo = [];
+    this.keyframeRedo = [];
+    this.emitKeyframeHistory();
 
     this.rebuildActiveTarget(savedState);
   }
@@ -526,7 +541,9 @@ export class StudioEngine {
       if (sceneDef) {
         const built = sceneDef.build({ detailLevel: this.detailLevel });
         displayName = sceneDef.name;
-        this.durationSec = built.metadata.recommendedDurationSec ?? sceneDef.defaultDurationSec ?? 3.2;
+        if (!this.durationFromUser) {
+          this.durationSec = built.metadata.recommendedDurationSec ?? sceneDef.defaultDurationSec ?? 3.2;
+        }
 
         // Transfer children cleanly into engine's persistent worldGroup & fxGroup
         while (built.worldGroup.children.length > 0) {
@@ -558,7 +575,7 @@ export class StudioEngine {
         if (animDef) {
           modelId = animDef.targetModelId;
           animId = animDef.id;
-          this.durationSec = animDef.defaultDurationSec;
+          if (!this.durationFromUser) this.durationSec = animDef.defaultDurationSec;
         }
       }
 
@@ -577,7 +594,7 @@ export class StudioEngine {
         }
         this.activeAnimationId = animId;
         const animDef = animId ? getAnimationById(animId) : undefined;
-        if (animDef) {
+        if (animDef && !this.durationFromUser) {
           this.durationSec = animDef.defaultDurationSec;
         }
 
@@ -1129,7 +1146,10 @@ export class StudioEngine {
     this.activeAnimationId = animationId;
     if (animationId) {
       const anim = getAnimationById(animationId);
-      if (anim) this.durationSec = anim.defaultDurationSec;
+      if (anim) {
+        this.durationSec = anim.defaultDurationSec;
+        this.callbacks.onDurationChanged?.(this.durationSec);
+      }
     }
     this.applyFrame(this.normalizedTime);
   }
@@ -1141,6 +1161,15 @@ export class StudioEngine {
 
   public getDurationSec(): number {
     return this.durationSec;
+  }
+
+  /** Cambia la duración del clip. Los keyframes están en tiempo normalizado, así que se estiran. */
+  public setDurationSec(seconds: number): void {
+    const next = THREE.MathUtils.clamp(Number(seconds) || this.durationSec, 0.1, 600);
+    if (next === this.durationSec) return;
+    this.durationSec = next;
+    this.durationFromUser = true;
+    this.callbacks.onDurationChanged?.(next);
   }
 
   public applyFrame(normalizedTime: number): void {
@@ -1318,6 +1347,7 @@ export class StudioEngine {
       sampleCount
     );
 
+    this.pushKeyframeHistory();
     this.keyframeTracks = tracks;
     this.animationMode = 'keyframes';
     this.applyFrame(prevTime);
@@ -1331,6 +1361,8 @@ export class StudioEngine {
     const bone = rig?.[boneKey];
     if (!bone) return;
 
+    // Sin applyFrame: el hueso ya está en la pose que se acaba de grabar.
+    this.pushKeyframeHistory();
     this.keyframeTracks = upsertKeyframeAtTime(
       this.keyframeTracks,
       boneKey,
@@ -1342,15 +1374,11 @@ export class StudioEngine {
   }
 
   public moveBoneKeyframe(boneKey: string, keyframeId: string, newTime: number): void {
-    this.keyframeTracks = moveKeyframeInTracks(this.keyframeTracks, boneKey, keyframeId, newTime);
-    this.applyFrame(this.normalizedTime);
-    this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
+    this.commitKeyframeTracks(moveKeyframeInTracks(this.keyframeTracks, boneKey, keyframeId, newTime));
   }
 
   public deleteBoneKeyframe(boneKey: string, keyframeId: string): void {
-    this.keyframeTracks = deleteKeyframeFromTracks(this.keyframeTracks, boneKey, keyframeId);
-    this.applyFrame(this.normalizedTime);
-    this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
+    this.commitKeyframeTracks(deleteKeyframeFromTracks(this.keyframeTracks, boneKey, keyframeId));
   }
 
   public setBoneKeyframeEasing(
@@ -1358,12 +1386,70 @@ export class StudioEngine {
     keyframeId: string,
     easing: KeyframeEasing
   ): void {
-    this.keyframeTracks = setKeyframeEasingInTracks(
-      this.keyframeTracks,
-      boneKey,
-      keyframeId,
-      easing
+    this.commitKeyframeTracks(
+      setKeyframeEasingInTracks(this.keyframeTracks, boneKey, keyframeId, easing)
     );
+  }
+
+  public getKeyframeTracks(): SkeletonKeyframeTrack[] {
+    return this.keyframeTracks;
+  }
+
+  /** Guarda el estado actual en el historial (al empezar un arrastre). */
+  public beginKeyframeEdit(): void {
+    this.pushKeyframeHistory();
+  }
+
+  /** Aplica pistas sin tocar el historial (mientras se arrastra). */
+  public previewKeyframeTracks(tracks: SkeletonKeyframeTrack[]): void {
+    this.setTracksAndRefresh(tracks);
+  }
+
+  /** Aplica pistas como un paso que se puede deshacer. */
+  public commitKeyframeTracks(tracks: SkeletonKeyframeTrack[]): void {
+    this.pushKeyframeHistory();
+    this.setTracksAndRefresh(tracks);
+  }
+
+  public undoKeyframes(): boolean {
+    const prev = this.keyframeUndo.pop();
+    if (!prev) return false;
+    this.keyframeRedo.push(this.keyframeTracks);
+    this.setTracksAndRefresh(prev);
+    this.emitKeyframeHistory();
+    return true;
+  }
+
+  public redoKeyframes(): boolean {
+    const next = this.keyframeRedo.pop();
+    if (!next) return false;
+    this.keyframeUndo.push(this.keyframeTracks);
+    this.setTracksAndRefresh(next);
+    this.emitKeyframeHistory();
+    return true;
+  }
+
+  private pushKeyframeHistory(): void {
+    this.keyframeUndo.push(this.keyframeTracks);
+    if (this.keyframeUndo.length > 200) this.keyframeUndo.shift();
+    this.keyframeRedo = [];
+    this.emitKeyframeHistory();
+  }
+
+  private emitKeyframeHistory(): void {
+    this.callbacks.onKeyframeHistoryChanged?.({
+      canUndo: this.keyframeUndo.length > 0,
+      canRedo: this.keyframeRedo.length > 0,
+    });
+  }
+
+  /** Editar keyframes implica usarlos: si estaba en "Código", pasa a "Keyframes". */
+  private setTracksAndRefresh(tracks: SkeletonKeyframeTrack[]): void {
+    this.keyframeTracks = tracks;
+    if (this.animationMode !== 'keyframes') {
+      this.animationMode = 'keyframes';
+      this.callbacks.onAnimationModeChanged?.('keyframes');
+    }
     this.applyFrame(this.normalizedTime);
     this.callbacks.onKeyframeTracksChanged?.([...this.keyframeTracks]);
   }

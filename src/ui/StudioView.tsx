@@ -31,7 +31,6 @@ import type {
   AspectRatioId,
   CameraBookmark,
   DetailLevel,
-  KeyframeEasing,
   LightingPresetId,
   SceneObjectEntry,
   SkeletonKeyframeTrack,
@@ -124,6 +123,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const [normalizedTime, setNormalizedTime] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [durationSec, setDurationSec] = useState(3.2);
+  const [fps, setFps] = useState(30);
+  const [keyframeHistory, setKeyframeHistory] = useState({ canUndo: false, canRedo: false });
 
   const [activeAnimId, setActiveAnimId] = useState<string | null>(null);
   const [animValues, setAnimValues] = useState<Record<string, unknown>>({
@@ -209,6 +210,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
       onTransformModeChanged: (m) => setTransformMode(m),
       onCameraNavModeChanged: (mode) => setCameraNavMode(mode),
       onAnimationEnabledChanged: (enabled) => setWorkspace(enabled ? 'animate' : 'view'),
+      onKeyframeHistoryChanged: (state) => setKeyframeHistory(state),
+      onDurationChanged: (sec) => setDurationSec(sec),
       onLoaded: (info) => {
         setAssetName(info.name);
         setDurationSec(info.durationSec);
@@ -764,6 +767,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               playing={playing}
               normalizedTime={normalizedTime}
               durationSec={durationSec}
+              fps={fps}
               speed={speed}
               animationMode={animationMode}
               tracks={keyframeTracks}
@@ -771,6 +775,9 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               boneReadout={boneReadout}
               autoKey={autoKey}
               showSkeleton={showSkeleton}
+              canBake={activeAnimId !== null || target.kind === 'scene'}
+              canUndo={keyframeHistory.canUndo}
+              canRedo={keyframeHistory.canRedo}
               defaultExpanded={target.kind !== 'scene'}
               onTogglePlay={() => engineRef.current?.setPlaying(!playing)}
               onScrub={(val) => {
@@ -782,6 +789,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                 setSpeed(s);
                 engineRef.current?.setPlaybackSpeed(s);
               }}
+              onDurationChange={(sec) => engineRef.current?.setDurationSec(sec)}
+              onFpsChange={setFps}
               onModeChange={(m) => engineRef.current?.setAnimationMode(m)}
               onBakeProcedural={(count) => {
                 engineRef.current?.bakeProceduralToKeyframes(count);
@@ -809,22 +818,16 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               onUpsertKeyframe={(boneKey) => {
                 engineRef.current?.setAnimationMode('keyframes');
                 engineRef.current?.upsertBoneKeyframe(boneKey);
-                showToast(`Keyframe guardado en ${Math.round(normalizedTime * 100)}%`);
               }}
-              onMoveKeyframe={(boneKey, kfId, newTime) =>
-                engineRef.current?.moveBoneKeyframe(boneKey, kfId, newTime)
-              }
-              onDeleteKeyframe={(boneKey, kfId) =>
-                engineRef.current?.deleteBoneKeyframe(boneKey, kfId)
-              }
-              onChangeEasing={(boneKey, kfId, easing: KeyframeEasing) =>
-                engineRef.current?.setBoneKeyframeEasing(boneKey, kfId, easing)
-              }
               onUpdateBoneTransform={(boneKey, pos, rotDeg) => {
                 engineRef.current?.setAnimationMode('keyframes');
                 engineRef.current?.updateBoneTransform(boneKey, pos, rotDeg);
               }}
-              onSaveKeyframes={() => void handleSaveAll()}
+              onBeginEdit={() => engineRef.current?.beginKeyframeEdit()}
+              onPreviewTracks={(tracks) => engineRef.current?.previewKeyframeTracks(tracks)}
+              onCommitTracks={(tracks) => engineRef.current?.commitKeyframeTracks(tracks)}
+              onUndo={() => engineRef.current?.undoKeyframes()}
+              onRedo={() => engineRef.current?.redoKeyframes()}
             />
           )}
         </main>
@@ -1093,6 +1096,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
         aspectRatio={aspectRatio}
         lightingPreset={lighting}
         defaultDurationSec={durationSec}
+        defaultFps={fps}
         hasFx={telemetry.hasFx}
         hasFog={telemetry.hasFog}
         staticPose={workspace === 'view' && canAnimate}
