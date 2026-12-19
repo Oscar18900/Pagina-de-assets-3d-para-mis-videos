@@ -5,6 +5,7 @@ export type DetailLevel = 'ultra-low' | 'low' | 'medium';
 export type LightingPresetId =
   | 'dark-studio'
   | 'sunset'
+  | 'interior'
   | 'day'
   | 'chroma-green'
   | 'chroma-blue'
@@ -101,6 +102,8 @@ export interface SceneAssetDefinition {
   tags?: string[];
   defaultLighting?: LightingPresetId;
   defaultDurationSec?: number;
+  /** Controles propios de la escena (panel Animación); llegan a `update` como `options`. */
+  controls?: AnimationControlOption[];
   build: (options: SceneBuildOptions) => SceneBuildResult;
 }
 

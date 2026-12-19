@@ -25,6 +25,13 @@ export const LIGHTING_PRESETS: LightingPresetInfo[] = [
     swatch: '#e07a5f',
   },
   {
+    id: 'interior',
+    label: 'Interior oscuro',
+    showFloor: true,
+    hasFog: true,
+    swatch: '#3a2417',
+  },
+  {
     id: 'day',
     label: 'Día',
     showFloor: true,
@@ -102,6 +109,24 @@ export function applyLightingPreset(
       lights.keyLight.position.set(-7, 4.5, 4);
       lights.rimLight.color.setHex(0x9b7ede);
       lights.rimLight.intensity = 0.9;
+      lights.studioFloor.visible = showStudioFloor;
+      lights.studioGrid.visible = showStudioFloor;
+      break;
+    }
+    case 'interior': {
+      // Casi sin luz ambiente: cuevas, interiores de noche. La escena aporta sus propias luces (fuego, ventanas...).
+      const bg = new THREE.Color(0x07080b);
+      scene.background = bg;
+      scene.fog = new THREE.FogExp2(0x0a0c11, 0.035);
+      renderer.setClearColor(bg, 1);
+      lights.hemiLight.color.setHex(0x6d7f9c);
+      lights.hemiLight.groundColor.setHex(0x1a120c);
+      lights.hemiLight.intensity = 0.32;
+      lights.keyLight.color.setHex(0xa9bddb);
+      lights.keyLight.intensity = 0.25;
+      lights.keyLight.position.set(6, 8, -4);
+      lights.rimLight.color.setHex(0xffb27a);
+      lights.rimLight.intensity = 0.12;
       lights.studioFloor.visible = showStudioFloor;
       lights.studioGrid.visible = showStudioFloor;
       break;

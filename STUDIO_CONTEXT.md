@@ -94,6 +94,7 @@ export type DetailLevel = 'ultra-low' | 'low' | 'medium';
 export type LightingPresetId =
   | 'dark-studio'
   | 'sunset'
+  | 'interior' // casi sin luz ambiente: cuevas o interiores de noche; la escena pone sus luces (fuego, ventanas)
   | 'day'
   | 'chroma-green'
   | 'chroma-blue'
@@ -188,6 +189,7 @@ export interface SceneAssetDefinition {
   tags?: string[];
   defaultLighting?: LightingPresetId;
   defaultDurationSec?: number;
+  controls?: AnimationControlOption[]; // controles de la escena en el panel Animación (llegan a update como options)
   build: (options: SceneBuildOptions) => SceneBuildResult;
 }
 ```

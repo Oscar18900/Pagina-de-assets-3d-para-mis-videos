@@ -36,6 +36,24 @@
           "type": "animation",
           "name": "Acecho Clásico (IK)",
           "notes": "Animación original de acecho a punto de atacar con carga trasera, gruñido, orejas atrás y patas IK."
+        },
+        {
+          "id": "cueva-prehistorica",
+          "type": "scene",
+          "name": "Cueva Prehistórica",
+          "notes": "Interior de cueva low-poly con fogata, pinturas rupestres, estalactitas, pieles, huesos, túnel oscuro y entrada con luz fría y niebla."
+        },
+        {
+          "id": "fogata-prehistorica",
+          "type": "model",
+          "name": "Fogata Prehistórica",
+          "notes": "Anillo de piedras, troncos, brasas, llamas animables y luz cálida."
+        },
+        {
+          "id": "fogata-llamas",
+          "type": "animation",
+          "name": "Llamas de la Fogata",
+          "notes": "Parpadeo del fuego en bucle: llamas, brasas y luz."
         }
       ]
     }

@@ -26,7 +26,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { getAnimationById, getAnimationsForModel, getModels } from '../assets/registry';
+import { getAnimationById, getAnimationsForModel, getModels, getSceneById } from '../assets/registry';
 import type {
   AspectRatioId,
   CameraBookmark,
@@ -426,7 +426,8 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const selectedObj = objects.find((o) => o.instanceId === selectedId) ?? null;
   const isAnimating = workspace === 'animate';
   const showAnimationPicker = modelAnimations.length > 0 && target.kind !== 'scene';
-  const animationControls = activeAnimDef?.controls ?? [];
+  const sceneControls = target.kind === 'scene' ? getSceneById(target.id)?.controls : undefined;
+  const animationControls = sceneControls ?? activeAnimDef?.controls ?? [];
   const showAnimationSection = isAnimating && (showAnimationPicker || animationControls.length > 0);
 
   return (
