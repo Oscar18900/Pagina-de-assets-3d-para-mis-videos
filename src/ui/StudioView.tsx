@@ -171,9 +171,15 @@ export function StudioView({ target, onBack }: StudioViewProps) {
     return getAnimationsForModel('smilodon');
   }, [target]);
 
+  // Las escenas antiguas sin controles propios usan los del Smilodon; un modelo sin animación no muestra ninguno.
   const activeAnimDef = useMemo(
-    () => (activeAnimId ? getAnimationById(activeAnimId) : getAnimationById('smilodon-stalk')),
-    [activeAnimId]
+    () =>
+      activeAnimId
+        ? getAnimationById(activeAnimId)
+        : target.kind === 'scene'
+        ? getAnimationById('smilodon-stalk')
+        : undefined,
+    [activeAnimId, target.kind]
   );
 
   const showToast = (msg: string) => {
