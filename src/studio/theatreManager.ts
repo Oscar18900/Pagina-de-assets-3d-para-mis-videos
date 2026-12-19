@@ -76,12 +76,17 @@ class TheatreManager {
       : getProject(projectName);
 
     this.sheet = this.project.sheet('Timeline');
-    this.controlObj = this.sheet.object('EstudioControles', {
-      normalizedTime: types.number(defaults.normalizedTime, { range: [0, 1], nudgeMultiplier: 0.01 }),
-      speed: types.number(defaults.speed, { range: [0.1, 3], nudgeMultiplier: 0.1 }),
-      intensity: types.number(defaults.intensity, { range: [0, 2], nudgeMultiplier: 0.05 }),
-      fov: types.number(defaults.fov, { range: [18, 85], nudgeMultiplier: 1 }),
-    });
+    // reconfigure: al reabrir el mismo asset los valores por defecto (p. ej. el FOV) pueden cambiar.
+    this.controlObj = this.sheet.object(
+      'EstudioControles',
+      {
+        normalizedTime: types.number(defaults.normalizedTime, { range: [0, 1], nudgeMultiplier: 0.01 }),
+        speed: types.number(defaults.speed, { range: [0.1, 3], nudgeMultiplier: 0.1 }),
+        intensity: types.number(defaults.intensity, { range: [0, 2], nudgeMultiplier: 0.05 }),
+        fov: types.number(defaults.fov, { range: [18, 85], nudgeMultiplier: 1 }),
+      },
+      { reconfigure: true }
+    );
 
     this.unsubscribe = this.controlObj.onValuesChange((vals) => {
       onChange({
