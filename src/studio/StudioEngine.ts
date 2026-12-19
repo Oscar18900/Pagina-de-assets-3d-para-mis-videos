@@ -80,13 +80,20 @@ export interface StudioEngineCallbacks {
   onObjectsChanged?: (objects: SceneObjectEntry[]) => void;
   onSelectionChanged?: (selectedInstanceId: string | null) => void;
   onPlayStateChanged?: (playing: boolean) => void;
-  onLoaded?: (info: { name: string; durationSec: number; animationId: string | null }) => void;
+  onLoaded?: (info: {
+    name: string;
+    durationSec: number;
+    animationId: string | null;
+    /** true si hay algo que animar: un rig, una animación, una escena animada o un .glb con clips. */
+    canAnimate: boolean;
+  }) => void;
   onAnimationModeChanged?: (mode: AnimationMode) => void;
   onKeyframeTracksChanged?: (tracks: SkeletonKeyframeTrack[]) => void;
   onBoneSelected?: (boneKey: string | null, readout: BoneTransformReadout | null) => void;
   onBoneTransformChanged?: (readout: BoneTransformReadout) => void;
   onTransformModeChanged?: (mode: TransformMode) => void;
   onCameraNavModeChanged?: (mode: CameraNavMode) => void;
+  onAnimationEnabledChanged?: (enabled: boolean) => void;
 }
 
 export interface ExportHookOptions {
@@ -159,6 +166,16 @@ export class StudioEngine {
   private skeletonJointMeshes = new Map<string, THREE.Mesh>();
   private skeletonLines: THREE.LineSegments | null = null;
   private boneChangedDuringDrag = false;
+
+  /**
+   * Modo "Ver": la animación se apaga y el asset queda quieto (modelos en su pose de
+   * reposo, escenas en el primer cuadro). Lo exportado también sale estático.
+   */
+  private animationEnabled = true;
+  private restPoses = new WeakMap<
+    THREE.Object3D,
+    { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }
+  >();
 
   private playing = true;
   private playbackSpeed = 1;
@@ -592,6 +609,7 @@ export class StudioEngine {
       this.applySavedObjectTransforms(preservedTransforms);
     }
 
+    this.captureRestPoses();
     this.applyShading(this.worldGroup);
     this.applyLighting();
     this.buildSkeletonOverlay();
@@ -610,8 +628,72 @@ export class StudioEngine {
       name: displayName,
       durationSec: this.durationSec,
       animationId: this.activeAnimationId,
+      canAnimate: this.canAnimate(),
     });
     this.emitTelemetry();
+  }
+
+  /** ¿Tiene sentido el modo "Animar" para lo que está cargado? */
+  public canAnimate(): boolean {
+    const rig = this.getActiveRig();
+    const hasRig = Boolean(rig && Object.keys(rig).some((k) => k !== 'root'));
+    return (
+      hasRig ||
+      this.activeAnimationId !== null ||
+      this.sceneUpdater !== null ||
+      this.externalMixers.length > 0
+    );
+  }
+
+  /** Guarda la pose de construcción de cada hueso (solo los que aún no la tienen). */
+  private captureRestPoses(): void {
+    const rigs = [this.singleModelRig, ...this.objects.map((o) => o.rig)];
+    for (const rig of rigs) {
+      if (!rig) continue;
+      for (const bone of Object.values(rig)) {
+        if (this.restPoses.has(bone)) continue;
+        this.restPoses.set(bone, {
+          position: bone.position.clone(),
+          quaternion: bone.quaternion.clone(),
+          scale: bone.scale.clone(),
+        });
+      }
+    }
+  }
+
+  /** Devuelve los huesos a su pose de reposo sin tocar la posición de los objetos en la escena. */
+  private restoreRestPoses(): void {
+    const sceneObjects = new Set(this.objects.map((o) => o.object));
+    const rigs = [this.singleModelRig, ...this.objects.map((o) => o.rig)];
+    for (const rig of rigs) {
+      if (!rig) continue;
+      for (const bone of Object.values(rig)) {
+        if (sceneObjects.has(bone)) continue;
+        const rest = this.restPoses.get(bone);
+        if (!rest) continue;
+        bone.position.copy(rest.position);
+        bone.quaternion.copy(rest.quaternion);
+        bone.scale.copy(rest.scale);
+      }
+    }
+  }
+
+  public isAnimationEnabled(): boolean {
+    return this.animationEnabled;
+  }
+
+  /** Cambia entre "Ver" (false: quieto) y "Animar" (true). */
+  public setAnimationEnabled(enabled: boolean): void {
+    if (this.animationEnabled === enabled) return;
+    this.animationEnabled = enabled;
+    if (!enabled) {
+      this.setPlaying(false);
+      if (this.selectedBoneKey) this.selectBone(null);
+      this.setShowSkeleton(false);
+    }
+    this.applyFrame(enabled ? this.normalizedTime : 0);
+    this.callbacks.onTimeUpdate?.(this.normalizedTime);
+    this.callbacks.onAnimationEnabledChanged?.(enabled);
   }
 
   private captureCurrentObjectTransforms(): SavedSceneObjectTransform[] {
@@ -705,6 +787,7 @@ export class StudioEngine {
     };
 
     this.objects.push(entry);
+    this.captureRestPoses();
     this.selectObject(instanceId);
     this.callbacks.onObjectsChanged?.([...this.objects]);
     this.emitTelemetry();
@@ -792,6 +875,7 @@ export class StudioEngine {
           removable: true,
         };
         this.objects.push(copyEntry);
+        this.captureRestPoses();
         this.selectObject(instanceId);
         this.callbacks.onObjectsChanged?.([...this.objects]);
         this.emitTelemetry();
@@ -1033,8 +1117,8 @@ export class StudioEngine {
   }
 
   public setPlaying(playing: boolean): void {
-    this.playing = playing;
-    this.callbacks.onPlayStateChanged?.(playing);
+    this.playing = playing && this.animationEnabled;
+    this.callbacks.onPlayStateChanged?.(this.playing);
   }
 
   public setPlaybackSpeed(speed: number): void {
@@ -1060,7 +1144,22 @@ export class StudioEngine {
   }
 
   public applyFrame(normalizedTime: number): void {
-    const t = ((normalizedTime % 1) + 1) % 1;
+    let t = ((normalizedTime % 1) + 1) % 1;
+
+    if (!this.animationEnabled) {
+      if (this.target?.kind !== 'scene') {
+        // Modo "Ver" en un modelo: pose de reposo, sin animación.
+        this.normalizedTime = 0;
+        this.restoreRestPoses();
+        for (const mixer of this.externalMixers) mixer.setTime(0);
+        this.worldGroup.updateMatrixWorld(true);
+        this.fxGroup.updateMatrixWorld(true);
+        this.updateSkeletonOverlay();
+        return;
+      }
+      t = 0; // Modo "Ver" en una escena: congelada en el primer cuadro.
+    }
+
     this.normalizedTime = t;
 
     const useKeyframes = this.animationMode === 'keyframes' && this.keyframeTracks.length > 0;
@@ -1610,6 +1709,8 @@ export class StudioEngine {
     window.__STUDIO_API__ = {
       ready: true,
       setFrame: (t: number) => {
+        // Las vistas previas por MCP piden un cuadro concreto: siempre con animación.
+        this.setAnimationEnabled(true);
         this.setPlaying(false);
         this.applyFrame(t);
         this.renderSingleFrame();

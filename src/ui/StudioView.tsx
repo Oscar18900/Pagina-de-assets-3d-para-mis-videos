@@ -8,16 +8,20 @@ import {
   Compass,
   Copy,
   Download,
+  Eye,
   Film,
   Grid,
+  Keyboard,
   Layers,
+  Maximize2,
+  Monitor,
   Move,
   Navigation,
   Plus,
   RotateCw,
   Save,
-  Maximize2,
   Sliders,
+  Sun,
   Trash2,
   Upload,
   X,
@@ -50,10 +54,20 @@ import {
 import { theatreManager } from '../studio/theatreManager';
 import { exportVideoClip } from '../studio/videoExporter';
 import type { AssetKind } from '../types/project';
-import { SegmentedControl, type SegmentedOption } from './controls';
+import { PanelSection, SegmentedControl, type SegmentedOption } from './controls';
 import { ExportModal } from './ExportModal';
 import { KeyframeTimeline } from './KeyframeTimeline';
+import { ShortcutsModal } from './ShortcutsModal';
 import { ViewportOverlays } from './ViewportOverlays';
+
+/** "Ver": el asset quieto, sin línea de tiempo. "Animar": línea de tiempo y keyframes. */
+type Workspace = 'view' | 'animate';
+
+const KIND_LABEL: Record<AssetKind, string> = {
+  model: 'Modelo',
+  animation: 'Animación',
+  scene: 'Escena',
+};
 
 const SHADING_OPTIONS: readonly SegmentedOption<ShadingMode>[] = [
   { id: 'original', label: 'Original', title: 'Como lo definió cada asset' },
@@ -66,6 +80,15 @@ const DETAIL_OPTIONS: readonly SegmentedOption<DetailLevel>[] = [
   { id: 'low', label: 'Medio' },
   { id: 'medium', label: 'Alto' },
 ];
+
+const ASPECT_OPTIONS: readonly SegmentedOption<AspectRatioId>[] = [
+  { id: '16:9', label: '16:9' },
+  { id: '9:16', label: '9:16' },
+  { id: '1:1', label: '1:1' },
+  { id: 'free', label: 'Libre' },
+];
+
+const STATS_STORAGE_KEY = 'studio.showStats';
 
 interface StudioViewProps {
   target: {
@@ -82,11 +105,16 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [assetName, setAssetName] = useState(target.id);
+  const [workspace, setWorkspace] = useState<Workspace>(target.kind === 'model' ? 'view' : 'animate');
+  const [canAnimate, setCanAnimate] = useState(true);
   const [detailLevel, setDetailLevel] = useState<DetailLevel>('medium');
   const [shadingMode, setShadingMode] = useState<ShadingMode>('original');
   const [lighting, setLighting] = useState<LightingPresetId>('dark-studio');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioId>('16:9');
   const [showRuleOfThirds, setShowRuleOfThirds] = useState(false);
+  const [showStats, setShowStats] = useState(
+    () => window.localStorage.getItem(STATS_STORAGE_KEY) === '1'
+  );
 
   const [objects, setObjects] = useState<SceneObjectEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -119,6 +147,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [showAddDrawer, setShowAddDrawer] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
   const [theatreVisible, setTheatreVisible] = useState(false);
 
   const [animationMode, setAnimationMode] = useState<AnimationMode>('procedural');
@@ -157,10 +186,17 @@ export function StudioView({ target, onBack }: StudioViewProps) {
     const container = viewportRef.current;
     if (!container) return;
 
+    // Un modelo se abre quieto (modo Ver); animaciones y escenas se abren en Animar.
+    const initialWorkspace: Workspace = target.kind === 'model' ? 'view' : 'animate';
+    setWorkspace(initialWorkspace);
+
     const engine = new StudioEngine(container, {
       onTelemetry: (t) => setTelemetry(t),
       onTimeUpdate: (t) => setNormalizedTime(t),
-      onObjectsChanged: (list) => setObjects(list),
+      onObjectsChanged: (list) => {
+        setObjects(list);
+        setCanAnimate(engine.canAnimate());
+      },
       onSelectionChanged: (id) => setSelectedId(id),
       onPlayStateChanged: (p) => setPlaying(p),
       onAnimationModeChanged: (m) => setAnimationMode(m),
@@ -172,10 +208,13 @@ export function StudioView({ target, onBack }: StudioViewProps) {
       onBoneTransformChanged: (readout) => setBoneReadout(readout),
       onTransformModeChanged: (m) => setTransformMode(m),
       onCameraNavModeChanged: (mode) => setCameraNavMode(mode),
+      onAnimationEnabledChanged: (enabled) => setWorkspace(enabled ? 'animate' : 'view'),
       onLoaded: (info) => {
         setAssetName(info.name);
         setDurationSec(info.durationSec);
         setActiveAnimId(info.animationId);
+        setCanAnimate(info.canAnimate);
+        if (!info.canAnimate) engine.setAnimationEnabled(false);
         setDetailLevel(engine.getDetailLevel());
         setShadingMode(engine.getShadingMode());
         setLighting(engine.getLightingPreset());
@@ -185,10 +224,13 @@ export function StudioView({ target, onBack }: StudioViewProps) {
       },
     });
     engineRef.current = engine;
+    engine.setAnimationEnabled(initialWorkspace === 'animate');
 
     void engine.loadTarget(target).then(() => {
       if (window.__STUDIO_API__) {
         window.__STUDIO_API__.exportAsset = async (opts: ExportHookOptions) => {
+          // Las exportaciones por MCP siempre llevan la animación.
+          engine.setAnimationEnabled(true);
           const fps = opts.fps ?? 30;
           const dur = opts.durationSec ?? engine.getDurationSec();
           const res = opts.resolution ?? '1080p';
@@ -281,6 +323,18 @@ export function StudioView({ target, onBack }: StudioViewProps) {
     };
   }, [target]);
 
+  const switchWorkspace = (next: Workspace) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setAnimationEnabled(next === 'animate');
+    if (next === 'animate') {
+      engine.setPlaying(true);
+    } else {
+      setShowSkeleton(false);
+      if (theatreManager.isUiVisible()) setTheatreVisible(theatreManager.toggleUi());
+    }
+  };
+
   /** Un solo "Guardar": escena (objetos, luz, cámaras) + keyframes del esqueleto + Theatre.js. */
   const handleSaveAll = async () => {
     const engine = engineRef.current;
@@ -359,12 +413,23 @@ export function StudioView({ target, onBack }: StudioViewProps) {
     }
   };
 
+  const toggleStats = () => {
+    setShowStats((prev) => {
+      window.localStorage.setItem(STATS_STORAGE_KEY, prev ? '0' : '1');
+      return !prev;
+    });
+  };
+
   const selectedObj = objects.find((o) => o.instanceId === selectedId) ?? null;
+  const isAnimating = workspace === 'animate';
+  const showAnimationPicker = modelAnimations.length > 0 && target.kind !== 'scene';
+  const animationControls = activeAnimDef?.controls ?? [];
+  const showAnimationSection = isAnimating && (showAnimationPicker || animationControls.length > 0);
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-zinc-950 text-zinc-100 flex flex-col select-none">
-      {/* Top Studio Bar */}
-      <header className="h-13 shrink-0 border-b border-zinc-800 bg-zinc-950 px-4 flex items-center justify-between gap-3 z-20">
+      {/* Barra superior */}
+      <header className="h-13 shrink-0 border-b border-zinc-800 bg-zinc-950 px-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3 z-20">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -376,42 +441,66 @@ export function StudioView({ target, onBack }: StudioViewProps) {
           </button>
           <div className="min-w-0">
             <h1 className="text-sm font-semibold text-zinc-100 truncate">{assetName}</h1>
-            <p className="text-[11px] text-zinc-500 font-mono truncate">
-              {target.kind} · {target.id}
+            <p className="text-[11px] text-zinc-500 truncate">
+              {KIND_LABEL[target.kind]} · <span className="font-mono">{target.id}</span>
             </p>
           </div>
         </div>
 
-        {/* Center Telemetry HUD */}
-        <div className="flex items-center gap-3">
-          <div className="hidden lg:flex items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/70 px-3 py-1.5 text-[11px] font-mono text-zinc-300">
-            <span>
-              Tris: <strong className="text-amber-400">{telemetry.triangles.toLocaleString()}</strong>
-            </span>
-            <span className="text-zinc-700">|</span>
-            <span>
-              Draws: <strong className="text-sky-400">{telemetry.drawCalls}</strong>
-            </span>
-          </div>
+        {/* Modo de trabajo */}
+        <div className="flex justify-center">
+          {canAnimate && (
+            <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-900 p-0.5">
+              <button
+                type="button"
+                onClick={() => switchWorkspace('view')}
+                title="Ver el asset quieto, sin línea de tiempo"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                  workspace === 'view' ? 'bg-zinc-700 text-zinc-50' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Ver
+              </button>
+              <button
+                type="button"
+                onClick={() => switchWorkspace('animate')}
+                title="Línea de tiempo, keyframes y animación"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                  workspace === 'animate' ? 'bg-amber-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Film className="w-3.5 h-3.5" />
+                Animar
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Right Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-end gap-2">
+          {isAnimating && (
+            <button
+              type="button"
+              onClick={() => setTheatreVisible(theatreManager.toggleUi())}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+                theatreVisible
+                  ? 'border-purple-500/60 bg-purple-500/20 text-purple-200'
+                  : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+              }`}
+              title="Abrir / ocultar el editor de Theatre.js (cámara, velocidad, intensidad)"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              Theatre.js
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => {
-              const next = theatreManager.toggleUi();
-              setTheatreVisible(next);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
-              theatreVisible
-                ? 'border-purple-500/60 bg-purple-500/20 text-purple-200'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-            }`}
-            title="Abrir / ocultar editor de keyframes Theatre.js"
+            onClick={() => setShowShortcuts(true)}
+            className="rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 p-1.5 text-zinc-400 hover:text-zinc-200 cursor-pointer"
+            title="Atajos de teclado"
           >
-            <Sliders className="w-3.5 h-3.5" />
-            Theatre.js
+            <Keyboard className="w-4 h-4" />
           </button>
 
           <button
@@ -435,15 +524,14 @@ export function StudioView({ target, onBack }: StudioViewProps) {
         </div>
       </header>
 
-      {/* Main Studio Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left Panel: Scene Hierarchy & Transform Tools */}
-        <aside className="w-68 shrink-0 border-r border-zinc-800 bg-zinc-950/95 flex flex-col min-h-0 overflow-y-auto">
+        {/* Panel izquierdo: objetos y herramientas */}
+        <aside className="w-64 shrink-0 border-r border-zinc-800 bg-zinc-950/95 flex flex-col min-h-0">
           <div className="p-3 border-b border-zinc-800/80 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-amber-400" />
-                Escena (worldGroup)
+                <Layers className="w-3.5 h-3.5" />
+                Objetos
               </span>
               <button
                 type="button"
@@ -451,17 +539,16 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                 className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 px-2 py-1 text-[11px] font-medium cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
-                Añadir objeto
+                Añadir
               </button>
             </div>
 
-            {/* Transform Toolbar */}
             <div className="grid grid-cols-3 gap-1">
               {(
                 [
-                  { mode: 'translate', label: 'Mover (W)', icon: Move },
-                  { mode: 'rotate', label: 'Rotar (E)', icon: RotateCw },
-                  { mode: 'scale', label: 'Escalar (R)', icon: Maximize2 },
+                  { mode: 'translate', label: 'Mover', key: 'W', icon: Move },
+                  { mode: 'rotate', label: 'Rotar', key: 'E', icon: RotateCw },
+                  { mode: 'scale', label: 'Escalar', key: 'R', icon: Maximize2 },
                 ] as const
               ).map((tool) => {
                 const Icon = tool.icon;
@@ -469,6 +556,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                   <button
                     key={tool.mode}
                     type="button"
+                    title={`${tool.label} (${tool.key})`}
                     onClick={() => {
                       setTransformMode(tool.mode);
                       engineRef.current?.setTransformMode(tool.mode);
@@ -486,7 +574,6 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               })}
             </div>
 
-            {/* Import external GLB */}
             <input
               ref={fileInputRef}
               type="file"
@@ -500,17 +587,14 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 py-1.5 text-xs text-zinc-300 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5 text-sky-400" />
-              Importar .glb externo
+              Importar .glb
             </button>
           </div>
 
-          {/* Add Object Drawer */}
           {showAddDrawer && (
-            <div className="p-3 border-b border-zinc-800 bg-zinc-900/70 space-y-2">
+            <div className="p-3 border-b border-zinc-800 bg-zinc-900/70 space-y-2 max-h-72 overflow-y-auto">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-amber-300">
-                  Insertar desde Biblioteca
-                </span>
+                <span className="text-[11px] font-medium text-amber-300">Insertar desde la biblioteca</span>
                 <button
                   type="button"
                   onClick={() => setShowAddDrawer(false)}
@@ -538,8 +622,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
             </div>
           )}
 
-          {/* Objects List */}
-          <div className="p-3 flex-1 space-y-1.5 overflow-y-auto">
+          <div className="p-3 flex-1 min-h-0 space-y-1.5 overflow-y-auto">
             {objects.map((obj) => {
               const isSelected = obj.instanceId === selectedId;
               return (
@@ -554,15 +637,14 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                   }`}
                 >
                   <span className="truncate">{obj.name}</span>
-                  <span className="text-[10px] font-mono text-zinc-500 ml-2">
-                    {obj.assetType ?? 'obj'}
-                  </span>
+                  {obj.assetType === 'external-glb' && (
+                    <span className="text-[10px] font-mono text-zinc-500 ml-2">.glb</span>
+                  )}
                 </button>
               );
             })}
           </div>
 
-          {/* Selected Object Actions */}
           {selectedObj && (
             <div className="p-3 border-t border-zinc-800 bg-zinc-900/50 space-y-2">
               <div className="text-[11px] font-medium text-zinc-300 truncate">
@@ -591,7 +673,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
           )}
         </aside>
 
-        {/* Center 3D Viewport */}
+        {/* Centro: viewport 3D + línea de tiempo */}
         <main className="relative flex-1 min-w-0 min-h-0 flex flex-col">
           <div
             className={`relative flex-1 min-h-0 ${
@@ -601,18 +683,22 @@ export function StudioView({ target, onBack }: StudioViewProps) {
             <div ref={viewportRef} className="w-full h-full" />
             <ViewportOverlays aspectRatio={aspectRatio} showRuleOfThirds={showRuleOfThirds} />
 
-            {/* Telemetry Overlay Pill */}
-            <div className="pointer-events-none absolute top-3 left-3 rounded-lg bg-zinc-950/75 border border-zinc-800/80 backdrop-blur px-2.5 py-1.5 text-[10px] font-mono text-zinc-300 space-y-0.5">
-              <div>
-                pos: [{telemetry.cameraPos.join(', ')}] · target: [{telemetry.cameraTarget.join(', ')}]
+            {showStats && (
+              <div className="pointer-events-none absolute top-3 left-3 rounded-lg bg-zinc-950/75 border border-zinc-800/80 backdrop-blur px-2.5 py-1.5 text-[10px] font-mono text-zinc-300 space-y-0.5">
+                <div>
+                  Triángulos: <span className="text-zinc-100">{telemetry.triangles.toLocaleString()}</span> ·
+                  Draw calls: <span className="text-zinc-100">{telemetry.drawCalls}</span>
+                </div>
+                <div>
+                  Cámara: [{telemetry.cameraPos.join(', ')}] → [{telemetry.cameraTarget.join(', ')}]
+                </div>
+                <div>
+                  FOV: {telemetry.fov}° · FX: {telemetry.hasFx ? 'Sí' : 'No'} · Niebla:{' '}
+                  {telemetry.hasFog ? 'Sí' : 'No'}
+                </div>
               </div>
-              <div>
-                FOV: {telemetry.fov}° · FX: {telemetry.hasFx ? 'Activo' : 'No'} · Niebla:{' '}
-                {telemetry.hasFog ? 'Sí' : 'No'}
-              </div>
-            </div>
+            )}
 
-            {/* Quick Orbit / First-Person Switcher + Screenshot (Top-Right of Viewport) */}
             <div className="absolute top-3 right-3 flex flex-col items-end gap-2">
               <div className="flex items-center gap-1.5">
                 <button
@@ -634,7 +720,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                         ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
-                    title="Navegación orbital alrededor del objetivo (Tecla F)"
+                    title="Girar alrededor del objetivo (F)"
                   >
                     <Compass className="w-3.5 h-3.5" />
                     Órbita
@@ -647,7 +733,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                         ? 'bg-amber-500 text-zinc-950'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
-                    title="Navegación en Primera Persona estilo Sketchfab (Tecla F)"
+                    title="Volar por la escena como en Sketchfab (F)"
                   >
                     <Navigation className="w-3.5 h-3.5" />
                     1ª Persona
@@ -655,7 +741,6 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                 </div>
               </div>
 
-              {/* Toast Notification */}
               {statusToast && (
                 <div className="rounded-lg bg-zinc-900 border border-amber-500/40 px-3 py-2 text-xs text-amber-200 shadow-lg">
                   {statusToast}
@@ -663,7 +748,6 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               )}
             </div>
 
-            {/* Sketchfab-style First-Person Hint Pill */}
             {cameraNavMode === 'first-person' && (
               <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-zinc-950/85 border border-amber-500/40 backdrop-blur px-3.5 py-1 text-[11px] text-zinc-200 shadow-lg whitespace-nowrap">
                 <span className="text-amber-400 font-semibold">1ª Persona</span> · Arrastra para
@@ -675,82 +759,145 @@ export function StudioView({ target, onBack }: StudioViewProps) {
             )}
           </div>
 
-          {/* Bottom After Effects-Style Skeleton Keyframe Timeline */}
-          <KeyframeTimeline
-            playing={playing}
-            normalizedTime={normalizedTime}
-            durationSec={durationSec}
-            speed={speed}
-            animationMode={animationMode}
-            tracks={keyframeTracks}
-            selectedBoneKey={selectedBoneKey}
-            boneReadout={boneReadout}
-            autoKey={autoKey}
-            showSkeleton={showSkeleton}
-            defaultExpanded={target.kind === 'animation' || target.kind === 'model'}
-            onTogglePlay={() => engineRef.current?.setPlaying(!playing)}
-            onScrub={(val) => {
-              engineRef.current?.setPlaying(false);
-              engineRef.current?.applyFrame(val);
-              setNormalizedTime(val);
-            }}
-            onSpeedChange={(s) => {
-              setSpeed(s);
-              engineRef.current?.setPlaybackSpeed(s);
-            }}
-            onModeChange={(m) => engineRef.current?.setAnimationMode(m)}
-            onBakeProcedural={(count) => {
-              engineRef.current?.bakeProceduralToKeyframes(count);
-              engineRef.current?.setShowSkeleton(true);
-              setShowSkeleton(true);
-              showToast(`Animación horneada en ${count} poses editables por hueso`);
-            }}
-            onToggleAutoKey={() => {
-              const next = !autoKey;
-              setAutoKey(next);
-              engineRef.current?.setAutoKey(next);
-            }}
-            onToggleSkeleton={() => {
-              const next = !showSkeleton;
-              setShowSkeleton(next);
-              engineRef.current?.setShowSkeleton(next);
-            }}
-            onSelectBone={(boneKey) => {
-              engineRef.current?.selectBone(boneKey);
-              if (boneKey && !showSkeleton) {
-                setShowSkeleton(true);
+          {isAnimating && (
+            <KeyframeTimeline
+              playing={playing}
+              normalizedTime={normalizedTime}
+              durationSec={durationSec}
+              speed={speed}
+              animationMode={animationMode}
+              tracks={keyframeTracks}
+              selectedBoneKey={selectedBoneKey}
+              boneReadout={boneReadout}
+              autoKey={autoKey}
+              showSkeleton={showSkeleton}
+              defaultExpanded={target.kind !== 'scene'}
+              onTogglePlay={() => engineRef.current?.setPlaying(!playing)}
+              onScrub={(val) => {
+                engineRef.current?.setPlaying(false);
+                engineRef.current?.applyFrame(val);
+                setNormalizedTime(val);
+              }}
+              onSpeedChange={(s) => {
+                setSpeed(s);
+                engineRef.current?.setPlaybackSpeed(s);
+              }}
+              onModeChange={(m) => engineRef.current?.setAnimationMode(m)}
+              onBakeProcedural={(count) => {
+                engineRef.current?.bakeProceduralToKeyframes(count);
                 engineRef.current?.setShowSkeleton(true);
+                setShowSkeleton(true);
+                showToast(`Animación convertida en ${count} poses editables por hueso`);
+              }}
+              onToggleAutoKey={() => {
+                const next = !autoKey;
+                setAutoKey(next);
+                engineRef.current?.setAutoKey(next);
+              }}
+              onToggleSkeleton={() => {
+                const next = !showSkeleton;
+                setShowSkeleton(next);
+                engineRef.current?.setShowSkeleton(next);
+              }}
+              onSelectBone={(boneKey) => {
+                engineRef.current?.selectBone(boneKey);
+                if (boneKey && !showSkeleton) {
+                  setShowSkeleton(true);
+                  engineRef.current?.setShowSkeleton(true);
+                }
+              }}
+              onUpsertKeyframe={(boneKey) => {
+                engineRef.current?.setAnimationMode('keyframes');
+                engineRef.current?.upsertBoneKeyframe(boneKey);
+                showToast(`Keyframe guardado en ${Math.round(normalizedTime * 100)}%`);
+              }}
+              onMoveKeyframe={(boneKey, kfId, newTime) =>
+                engineRef.current?.moveBoneKeyframe(boneKey, kfId, newTime)
               }
-            }}
-            onUpsertKeyframe={(boneKey) => {
-              engineRef.current?.setAnimationMode('keyframes');
-              engineRef.current?.upsertBoneKeyframe(boneKey);
-              showToast(`Keyframe guardado en ${Math.round(normalizedTime * 100)}%`);
-            }}
-            onMoveKeyframe={(boneKey, kfId, newTime) =>
-              engineRef.current?.moveBoneKeyframe(boneKey, kfId, newTime)
-            }
-            onDeleteKeyframe={(boneKey, kfId) =>
-              engineRef.current?.deleteBoneKeyframe(boneKey, kfId)
-            }
-            onChangeEasing={(boneKey, kfId, easing: KeyframeEasing) =>
-              engineRef.current?.setBoneKeyframeEasing(boneKey, kfId, easing)
-            }
-            onUpdateBoneTransform={(boneKey, pos, rotDeg) => {
-              engineRef.current?.setAnimationMode('keyframes');
-              engineRef.current?.updateBoneTransform(boneKey, pos, rotDeg);
-            }}
-            onSaveKeyframes={() => void handleSaveAll()}
-          />
+              onDeleteKeyframe={(boneKey, kfId) =>
+                engineRef.current?.deleteBoneKeyframe(boneKey, kfId)
+              }
+              onChangeEasing={(boneKey, kfId, easing: KeyframeEasing) =>
+                engineRef.current?.setBoneKeyframeEasing(boneKey, kfId, easing)
+              }
+              onUpdateBoneTransform={(boneKey, pos, rotDeg) => {
+                engineRef.current?.setAnimationMode('keyframes');
+                engineRef.current?.updateBoneTransform(boneKey, pos, rotDeg);
+              }}
+              onSaveKeyframes={() => void handleSaveAll()}
+            />
+          )}
         </main>
 
-        {/* Right Panel: Camera, Lighting & Animation */}
-        <aside className="w-72 shrink-0 border-l border-zinc-800 bg-zinc-950/95 overflow-y-auto p-3.5 space-y-5">
-          {/* Lighting & Background */}
-          <section className="space-y-2.5">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              Fondo e Iluminación
-            </h2>
+        {/* Panel derecho: animación, luz, cámara y vista */}
+        <aside className="w-72 shrink-0 border-l border-zinc-800 bg-zinc-950/95 overflow-y-auto">
+          {showAnimationSection && (
+            <PanelSection id="animation" title="Animación" icon={<Film className="w-3.5 h-3.5" />}>
+              {showAnimationPicker && (
+                <select
+                  value={activeAnimId ?? ''}
+                  onChange={(e) => {
+                    const id = e.target.value || null;
+                    setActiveAnimId(id);
+                    engineRef.current?.setActiveAnimation(id);
+                  }}
+                  className="w-full rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200"
+                >
+                  {modelAnimations.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {animationControls.map((ctrl) => {
+                const val = animValues[ctrl.key] ?? ctrl.defaultValue;
+                if (ctrl.type === 'boolean') {
+                  return (
+                    <label
+                      key={ctrl.key}
+                      className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-xs text-zinc-200 cursor-pointer"
+                    >
+                      <span>{ctrl.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(val)}
+                        onChange={(e) => {
+                          setAnimValues({ ...animValues, [ctrl.key]: e.target.checked });
+                          engineRef.current?.setAnimationOptions({ [ctrl.key]: e.target.checked });
+                        }}
+                        className="accent-amber-500"
+                      />
+                    </label>
+                  );
+                }
+                return (
+                  <div key={ctrl.key}>
+                    <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                      <span>{ctrl.label}</span>
+                      <span className="font-mono text-zinc-200">{Number(val).toFixed(1)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={ctrl.min ?? 0}
+                      max={ctrl.max ?? 2}
+                      step={ctrl.step ?? 0.1}
+                      value={Number(val)}
+                      onChange={(e) => {
+                        const num = parseFloat(e.target.value);
+                        setAnimValues({ ...animValues, [ctrl.key]: num });
+                        engineRef.current?.setAnimationOptions({ [ctrl.key]: num });
+                      }}
+                      className="w-full accent-emerald-400 cursor-pointer"
+                    />
+                  </div>
+                );
+              })}
+            </PanelSection>
+          )}
+
+          <PanelSection id="lighting" title="Fondo e iluminación" icon={<Sun className="w-3.5 h-3.5" />}>
             <div className="grid grid-cols-2 gap-1.5">
               {LIGHTING_PRESETS.map((p) => (
                 <button
@@ -776,79 +923,29 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                 </button>
               ))}
             </div>
-          </section>
+          </PanelSection>
 
-          {/* Vista: detalle y sombreado (opcionales) */}
-          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Vista</h2>
+          <PanelSection id="camera" title="Cámara y encuadre" icon={<Camera className="w-3.5 h-3.5" />}>
             <div>
-              <span className="block text-[11px] text-zinc-400 mb-1.5">Sombreado</span>
-              <SegmentedControl
-                value={shadingMode}
-                options={SHADING_OPTIONS}
-                onChange={(mode) => {
-                  setShadingMode(mode);
-                  engineRef.current?.setShadingMode(mode);
-                }}
-              />
-            </div>
-            <div>
-              <span className="block text-[11px] text-zinc-400 mb-1.5">Nivel de detalle</span>
-              <SegmentedControl
-                value={detailLevel}
-                options={DETAIL_OPTIONS}
-                onChange={(lvl) => {
-                  setDetailLevel(lvl);
-                  engineRef.current?.setDetailLevel(lvl);
-                }}
-              />
-              <p className="mt-1.5 text-[10px] text-zinc-500 leading-snug">
-                Opcional. Solo cambia los modelos que traen versiones más ligeras.
-              </p>
-            </div>
-          </section>
-
-          {/* Camera & Framing */}
-          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-              <Camera className="w-3.5 h-3.5 text-sky-400" />
-              Cámara y Encuadre
-            </h2>
-
-            <div>
-              <span className="block text-[11px] text-zinc-400 mb-1.5">Modo de navegación (Tecla F)</span>
-              <div className="grid grid-cols-2 gap-1">
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.setCameraNavMode('orbit')}
-                  className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
-                    cameraNavMode === 'orbit'
-                      ? 'border-sky-500/60 bg-sky-500/20 text-sky-200'
-                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Compass className="w-3.5 h-3.5" />
-                  Órbita
-                </button>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.setCameraNavMode('first-person')}
-                  className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
-                    cameraNavMode === 'first-person'
-                      ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
-                      : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Navigation className="w-3.5 h-3.5" />
-                  1ª Persona
-                </button>
+              <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
+                <span>Campo de visión (FOV)</span>
+                <span className="font-mono text-zinc-200">{telemetry.fov}°</span>
               </div>
+              <input
+                type="range"
+                min={18}
+                max={85}
+                step={1}
+                value={telemetry.fov}
+                onChange={(e) => engineRef.current?.setFov(Number(e.target.value))}
+                className="w-full accent-sky-400 cursor-pointer"
+              />
             </div>
 
             {cameraNavMode === 'first-person' && (
               <div>
                 <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                  <span>Velocidad 1ª Persona</span>
+                  <span>Velocidad en 1ª persona</span>
                   <span className="font-mono text-amber-300">{fpsSpeed.toFixed(1)} m/s</span>
                 </div>
                 <input
@@ -868,73 +965,26 @@ export function StudioView({ target, onBack }: StudioViewProps) {
             )}
 
             <div>
-              <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                <span>Campo de visión (FOV)</span>
-                <span className="font-mono text-zinc-200">{telemetry.fov}°</span>
-              </div>
-              <input
-                type="range"
-                min={18}
-                max={85}
-                step={1}
-                value={telemetry.fov}
-                onChange={(e) => engineRef.current?.setFov(Number(e.target.value))}
-                className="w-full accent-sky-400 cursor-pointer"
-              />
-            </div>
-
-            <div>
               <span className="block text-[11px] text-zinc-400 mb-1.5">Relación de aspecto</span>
-              <div className="grid grid-cols-4 gap-1">
-                {(
-                  [
-                    { id: '16:9', label: '16:9' },
-                    { id: '9:16', label: '9:16' },
-                    { id: '1:1', label: '1:1' },
-                    { id: 'free', label: 'Libre' },
-                  ] as const
-                ).map((ar) => (
-                  <button
-                    key={ar.id}
-                    type="button"
-                    onClick={() => setAspectRatio(ar.id)}
-                    className={`py-1 rounded text-[11px] font-mono border cursor-pointer ${
-                      aspectRatio === ar.id
-                        ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
-                        : 'border-zinc-800 bg-zinc-900 text-zinc-400'
-                    }`}
-                  >
-                    {ar.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl value={aspectRatio} options={ASPECT_OPTIONS} onChange={setAspectRatio} />
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowRuleOfThirds((v) => !v)}
-              className={`w-full inline-flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer ${
-                showRuleOfThirds
-                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                  : 'border-zinc-800 bg-zinc-900 text-zinc-300'
-              }`}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Grid className="w-3.5 h-3.5" />
-                Regla de Tercios
-              </span>
-              <span className="text-[10px] font-mono">{showRuleOfThirds ? 'ON' : 'OFF'}</span>
-            </button>
+            <ToggleRow
+              icon={<Grid className="w-3.5 h-3.5" />}
+              label="Regla de tercios"
+              checked={showRuleOfThirds}
+              onChange={() => setShowRuleOfThirds((v) => !v)}
+            />
 
-            {/* Camera Bookmarks */}
             <div className="space-y-2">
+              <span className="block text-[11px] text-zinc-400">Ángulos guardados</span>
               <div className="flex gap-1.5">
                 <input
                   type="text"
                   value={bookmarkName}
                   onChange={(e) => setBookmarkName(e.target.value)}
-                  placeholder="Nombre marcador..."
-                  className="flex-1 rounded-md bg-zinc-900 border border-zinc-800 px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-sky-500"
+                  placeholder="Nombre del ángulo..."
+                  className="flex-1 min-w-0 rounded-md bg-zinc-900 border border-zinc-800 px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-sky-500"
                 />
                 <button
                   type="button"
@@ -945,7 +995,7 @@ export function StudioView({ target, onBack }: StudioViewProps) {
                     setBookmarkName('');
                   }}
                   className="rounded-md bg-sky-500/20 border border-sky-500/40 text-sky-300 px-2 py-1 text-xs cursor-pointer"
-                  title="Guardar ángulo actual"
+                  title="Guardar el ángulo actual"
                 >
                   <Bookmark className="w-3.5 h-3.5" />
                 </button>
@@ -993,91 +1043,45 @@ export function StudioView({ target, onBack }: StudioViewProps) {
               ) : (
                 <>
                   <Code2 className="w-3.5 h-3.5 text-zinc-400" />
-                  Copiar código Three.js
+                  Copiar cámara (código Three.js)
                 </>
               )}
             </button>
-          </section>
+          </PanelSection>
 
-          {/* Animation Controls */}
-          <section className="space-y-3 border-t border-zinc-800/80 pt-4">
-            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-              <Film className="w-3.5 h-3.5 text-emerald-400" />
-              Animación Procedural
-            </h2>
-
-            {modelAnimations.length > 0 && target.kind !== 'scene' && (
-              <select
-                value={activeAnimId ?? ''}
-                onChange={(e) => {
-                  const id = e.target.value || null;
-                  setActiveAnimId(id);
-                  engineRef.current?.setActiveAnimation(id);
+          <PanelSection id="view" title="Vista" icon={<Monitor className="w-3.5 h-3.5" />}>
+            <div>
+              <span className="block text-[11px] text-zinc-400 mb-1.5">Sombreado</span>
+              <SegmentedControl
+                value={shadingMode}
+                options={SHADING_OPTIONS}
+                onChange={(mode) => {
+                  setShadingMode(mode);
+                  engineRef.current?.setShadingMode(mode);
                 }}
-                className="w-full rounded-lg bg-zinc-900 border border-zinc-800 px-2.5 py-1.5 text-xs text-zinc-200"
-              >
-                {modelAnimations.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {activeAnimDef?.controls?.map((ctrl) => {
-              const val = animValues[ctrl.key] ?? ctrl.defaultValue;
-              if (ctrl.type === 'boolean') {
-                return (
-                  <label
-                    key={ctrl.key}
-                    className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-2 text-xs text-zinc-200 cursor-pointer"
-                  >
-                    <span>{ctrl.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(val)}
-                      onChange={(e) => {
-                        const next = { ...animValues, [ctrl.key]: e.target.checked };
-                        setAnimValues(next);
-                        engineRef.current?.setAnimationOptions({ [ctrl.key]: e.target.checked });
-                      }}
-                      className="accent-amber-500"
-                    />
-                  </label>
-                );
-              }
-              return (
-                <div key={ctrl.key}>
-                  <div className="flex justify-between text-[11px] text-zinc-400 mb-1">
-                    <span>{ctrl.label}</span>
-                    <span className="font-mono text-zinc-200">{Number(val).toFixed(1)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={ctrl.min ?? 0}
-                    max={ctrl.max ?? 2}
-                    step={ctrl.step ?? 0.1}
-                    value={Number(val)}
-                    onChange={(e) => {
-                      const num = parseFloat(e.target.value);
-                      const next = { ...animValues, [ctrl.key]: num };
-                      setAnimValues(next);
-                      engineRef.current?.setAnimationOptions({ [ctrl.key]: num });
-                    }}
-                    className="w-full accent-emerald-400 cursor-pointer"
-                  />
-                </div>
-              );
-            })}
-
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
-              Modo cámara: <code className="text-zinc-400">F</code> (Órbita / 1ª Persona). En 1ª
-              Persona: <code className="text-zinc-400">WASD / Flechas / Q / E</code> + arrastrar
-              ratón (<code className="text-zinc-400">Shift</code> turbo). Transformaciones:{' '}
-              <code className="text-zinc-400">1 / 2 / 3</code> o{' '}
-              <code className="text-zinc-400">W / E / R</code> en Órbita.
-            </p>
-          </section>
+              />
+            </div>
+            <div>
+              <span className="block text-[11px] text-zinc-400 mb-1.5">Nivel de detalle</span>
+              <SegmentedControl
+                value={detailLevel}
+                options={DETAIL_OPTIONS}
+                onChange={(lvl) => {
+                  setDetailLevel(lvl);
+                  engineRef.current?.setDetailLevel(lvl);
+                }}
+              />
+              <p className="mt-1.5 text-[10px] text-zinc-500 leading-snug">
+                Opcional. Solo cambia los modelos que traen versiones más ligeras.
+              </p>
+            </div>
+            <ToggleRow
+              icon={<Code2 className="w-3.5 h-3.5" />}
+              label="Datos técnicos (triángulos, cámara)"
+              checked={showStats}
+              onChange={toggleStats}
+            />
+          </PanelSection>
         </aside>
       </div>
 
@@ -1091,7 +1095,44 @@ export function StudioView({ target, onBack }: StudioViewProps) {
         defaultDurationSec={durationSec}
         hasFx={telemetry.hasFx}
         hasFog={telemetry.hasFog}
+        staticPose={workspace === 'view' && canAnimate}
+        onSwitchToAnimate={() => switchWorkspace('animate')}
       />
+      <ShortcutsModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
     </div>
+  );
+}
+
+function ToggleRow({
+  icon,
+  label,
+  checked,
+  onChange,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onChange}
+      className="w-full inline-flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300 cursor-pointer"
+    >
+      <span className="inline-flex items-center gap-1.5 text-left">
+        {icon}
+        {label}
+      </span>
+      <span
+        className={`relative h-4 w-7 shrink-0 rounded-full transition ${checked ? 'bg-amber-500' : 'bg-zinc-700'}`}
+      >
+        <span
+          className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
+            checked ? 'left-3.5' : 'left-0.5'
+          }`}
+        />
+      </span>
+    </button>
   );
 }

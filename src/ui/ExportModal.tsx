@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Box,
@@ -28,6 +28,11 @@ interface ExportModalProps {
   defaultDurationSec: number;
   hasFx: boolean;
   hasFog: boolean;
+  /** FPS que usa la línea de tiempo; se propone como FPS de exportación. */
+  defaultFps?: number;
+  /** true en modo "Ver": lo exportado sale quieto (sin animación). */
+  staticPose?: boolean;
+  onSwitchToAnimate?: () => void;
 }
 
 type ExportTab = 'glb' | 'fx-pass' | 'full';
@@ -53,6 +58,9 @@ export function ExportModal({
   defaultDurationSec,
   hasFx,
   hasFog,
+  defaultFps = 30,
+  staticPose = false,
+  onSwitchToAnimate,
 }: ExportModalProps) {
   const [tab, setTab] = useState<ExportTab>('glb');
   const [fps, setFps] = useState<number>(30);
@@ -68,6 +76,13 @@ export function ExportModal({
   const [progress, setProgress] = useState(0);
   const [resultMsg, setResultMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Al abrir, toma la duración y los FPS actuales del estudio (pueden haber cambiado).
+  useEffect(() => {
+    if (!open) return;
+    setDurationSec(defaultDurationSec);
+    setFps(defaultFps);
+  }, [open, defaultDurationSec, defaultFps]);
 
   if (!open) return null;
 
@@ -247,6 +262,28 @@ export function ExportModal({
 
         {/* Tab Body */}
         <div className="p-6 space-y-4">
+          {staticPose && (
+            <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3.5 flex items-start gap-3 text-xs text-sky-200">
+              <AlertTriangle className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <strong className="block font-semibold">Estás en modo Ver: se exporta quieto</strong>
+                El modelo sale en su pose de reposo, sin animación.
+                {onSwitchToAnimate && (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      onClick={onSwitchToAnimate}
+                      className="underline underline-offset-2 text-sky-100 hover:text-white cursor-pointer"
+                    >
+                      Cambiar a Animar
+                    </button>{' '}
+                    para incluirla.
+                  </>
+                )}
+              </div>
+            </div>
+          )}
           {tab === 'glb' && (
             <>
               {(hasFx || hasFog) && (
